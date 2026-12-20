@@ -1,0 +1,20 @@
+[package]
+name = "wynx-indexer"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+wynx-core = { path = "../wynx-core" }
+anyhow.workspace = true
+jwalk.workspace = true
+memchr.workspace = true
+notify.workspace = true
+nucleo-matcher.workspace = true
+parking_lot.workspace = true
+rayon.workspace = true
+regex-automata.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+windows.workspace = true

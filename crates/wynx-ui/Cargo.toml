@@ -1,0 +1,15 @@
+[package]
+name = "wynx-ui"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+wynx-core = { path = "../wynx-core" }
+wynx-fs = { path = "../wynx-fs" }
+wynx-gfx = { path = "../wynx-gfx" }
+anyhow.workspace = true
+taffy.workspace = true
+tracing.workspace = true
+winit.workspace = true

@@ -1,0 +1,14 @@
+[package]
+name = "wynx-setup"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "WynxExpSetup"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+windows.workspace = true

@@ -1,0 +1,26 @@
+WYNXEXP PRIVACY POLICY
+Effective Date: December 19, 2026
+Version: 1.0.0
+
+1. OVERVIEW
+WynxExp is a 100% local, offline desktop file explorer for Microsoft Windows. Your privacy is fundamental to the design of WynxExp: the application does not collect, transmit, sell, or share any personal data, telemetry, analytics, crash dumps, or file metadata with any developer, third party, or cloud service.
+
+2. DATA ACCESSED LOCALLY ON YOUR DEVICE
+To function as a Windows file manager, WynxExp accesses the following information strictly inside local memory on your computer:
+- Directory & File Metadata: File names, sizes, timestamps, attributes, thumbnails, and Windows Shell icons for folders and drives you browse.
+- NTFS Search Index (Optional): When using the local search engine or optional background indexing service, WynxExp reads NTFS Master File Table (MFT) and USN Change Journal records strictly to answer your local search queries in memory. Nothing from your drive index is written externally or transmitted over any network.
+- User Configuration & Preferences: Your appearance settings, theme/accent selections, resizable panel widths, Quick Access pinned paths, and Recent Files list are saved locally in:
+  %APPDATA%\WynxExp\config.toml
+- Custom Background Images: Any wallpaper image you select is decoded locally via Windows Shell imaging solely to render your application backdrop and (if enabled) derive local UI accent colors.
+
+3. ZERO TELEMETRY & ZERO NETWORK COMMUNICATION
+WynxExp contains no advertising SDKs, no tracking pixels, no behavioral analytics, and no automatic phone-home background connections.
+
+4. FILE OPERATIONS & DELETION
+File actions (Copy, Move, Rename, Compress, Expand, Recycle Bin deletion, and Shift+Delete permanent deletion) are executed locally using Windows APIs and standard Windows utilities (such as built-in Windows tar.exe / libarchive for archives). Deleted items sent to the Windows Recycle Bin remain recoverable through the Recycle Bin until emptied by you.
+
+5. REMOVING YOUR DATA
+You may delete all WynxExp local preferences, Quick Access pins, and Recent Files history at any time by deleting the %APPDATA%\WynxExp\ folder, or by selecting the option to remove user configuration data when running the WynxExp Uninstaller.
+
+6. CONTACT & UPDATES
+For release information and source documentation, consult the distributed release notes and repository documentation accompanying your WynxExp installation.

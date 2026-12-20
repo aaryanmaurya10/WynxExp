@@ -1,0 +1,26 @@
+WYNXEXP TERMS AND CONDITIONS
+Effective Date: December 19, 2026
+Product: WynxExp 1.0.0
+
+1. ACCEPTANCE OF TERMS
+By downloading, installing, copying, or using WynxExp ("the Software"), you agree to be bound by these Terms and Conditions and the WynxExp Privacy Policy. If you do not agree, do not install or use the Software.
+
+2. LICENSE GRANT
+WynxExp is licensed under the dual MIT OR Apache-2.0 open-source license ("MIT OR Apache-2.0"), as specified in the accompanying LICENSE.txt file. Subject to the terms of that license, you are granted a worldwide, royalty-free, non-exclusive license to use, install, copy, and redistribute the Software on compatible Microsoft Windows systems for personal or commercial use.
+
+3. USER RESPONSIBILITY FOR FILE OPERATIONS
+WynxExp performs real, direct filesystem operations on your storage volumes, including moving, renaming, overwriting, compressing, extracting, sending items to the Recycle Bin, and permanently deleting files or directories (such as via Shift+Delete or when Recycle Bin is disabled).
+- You are solely responsible for verifying destination paths, archive targets, and permanent delete confirmations before executing destructive actions.
+- Always maintain backups of critical files before performing bulk operations.
+
+4. SYSTEM COMPONENTS & GRAPHICS
+WynxExp utilizes native Microsoft Windows system interfaces (including Win32 Shell IFileOperation, NTFS MFT/USN APIs, Windows DWM backdrop effects, DirectX 12 / Vulkan via wgpu, and Windows built-in bsdtar/tar.exe for archive formats). Availability of certain visual or volume indexing features depends on your Windows version, graphics drivers, and user permissions.
+
+5. DISCLAIMER OF WARRANTIES
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT.
+
+6. LIMITATION OF LIABILITY
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES, DATA LOSS, OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+7. GOVERNING TERMS
+If any provision of these Terms is held invalid or unenforceable, the remaining provisions shall remain in full force and effect.

@@ -1,0 +1,25 @@
+[package]
+name = "wynx-app"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "WynxExp"
+path = "src/main.rs"
+
+[dependencies]
+wynx-core = { path = "../wynx-core" }
+wynx-fs = { path = "../wynx-fs" }
+wynx-gfx = { path = "../wynx-gfx" }
+wynx-indexer = { path = "../wynx-indexer" }
+wynx-ui = { path = "../wynx-ui" }
+anyhow.workspace = true
+parking_lot.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+windows.workspace = true
+windows-core.workspace = true
+winit.workspace = true

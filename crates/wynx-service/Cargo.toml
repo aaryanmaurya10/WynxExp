@@ -1,0 +1,17 @@
+[package]
+name = "wynx-service"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+wynx-core = { path = "../wynx-core" }
+wynx-indexer = { path = "../wynx-indexer" }
+anyhow.workspace = true
+clap.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+windows.workspace = true
+windows-service.workspace = true

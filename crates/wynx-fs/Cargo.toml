@@ -1,0 +1,19 @@
+[package]
+name = "wynx-fs"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+wynx-core = { path = "../wynx-core" }
+anyhow.workspace = true
+flume.workspace = true
+moka.workspace = true
+parking_lot.workspace = true
+rayon.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+windows.workspace = true
+windows-core.workspace = true
