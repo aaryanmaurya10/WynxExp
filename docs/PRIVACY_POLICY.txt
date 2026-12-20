@@ -23,4 +23,6 @@ File actions (Copy, Move, Rename, Compress, Expand, Recycle Bin deletion, and Sh
 You may delete all WynxExp local preferences, Quick Access pins, and Recent Files history at any time by deleting the %APPDATA%\WynxExp\ folder, or by selecting the option to remove user configuration data when running the WynxExp Uninstaller.
 
 6. CONTACT & UPDATES
-For release information and source documentation, consult the distributed release notes and repository documentation accompanying your WynxExp installation.
+Created by Aaryan Maurya (@aaryanmaurya10).
+For release updates, checksums, and source code, visit the official repository:
+https://github.com/aaryanmaurya10/WynxExp

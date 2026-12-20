@@ -1,5 +1,6 @@
 WynxExp 1.0.0
-Copyright (c) 2026 WynxExp Contributors
+Copyright (c) 2026 Aaryan Maurya (@aaryanmaurya10)
+Repository: https://github.com/aaryanmaurya10/WynxExp
 
 Licensed under either of:
 

@@ -27,7 +27,12 @@ const SERVICE_NAME: &str = "WynxExpIndexer";
 const SERVICE_TYPE: ServiceType = ServiceType::OWN_PROCESS;
 
 #[derive(Parser)]
-#[command(name = "wynx-service", about = "WynxExp privileged NTFS MFT/USN indexer broker")]
+#[command(
+    name = "wynx-service",
+    version,
+    author = wynx_core::WYNXEXP_AUTHOR,
+    about = "WynxExp privileged NTFS MFT/USN indexer broker"
+)]
 struct Cli {
     #[command(subcommand)]
     cmd: Option<Command>,

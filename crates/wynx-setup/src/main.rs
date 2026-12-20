@@ -66,7 +66,8 @@ use windows::core::{Interface, PCWSTR, PROPVARIANT, PWSTR, w};
 
 const APP_NAME: &str = "WynxExp";
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-const APP_PUBLISHER: &str = "WynxExp Contributors";
+const APP_PUBLISHER: &str = "Aaryan Maurya (@aaryanmaurya10)";
+const APP_REPOSITORY: &str = "https://github.com/aaryanmaurya10/WynxExp";
 const UNINSTALL_REG_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\WynxExp";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -489,6 +490,7 @@ unsafe extern "system" fn wizard_wnd_proc(
                     let done_txt = format!(
                         "WynxExp {APP_VERSION} has been successfully installed.\r\n\r\n\
                          Location:\r\n{}\r\n\r\n\
+                         Created by {APP_PUBLISHER}\r\n{APP_REPOSITORY}\r\n\r\n\
                          Included documentation:\r\n\
                          • PRIVACY_POLICY.txt\r\n\
                          • TERMS_AND_CONDITIONS.txt\r\n\
@@ -530,12 +532,14 @@ unsafe fn create_wizard_controls(s: &mut WizardState) {
     );
 
     let welcome_msg = format!(
-        "Welcome to WynxExp {APP_VERSION}\r\n\r\n\
+        "Welcome to WynxExp {APP_VERSION}\r\n\
+         Created by {APP_PUBLISHER}\r\n\r\n\
          A high-performance Windows file explorer built in Rust with GPU-accelerated \
          Liquid Glass refraction, NTFS MFT instant search, async non-blocking CRUD & Undo, \
          and native multi-format archive compression & extraction.\r\n\r\n\
          Before continuing, you will review the Terms & Conditions and Privacy Policy \
          (100% offline — zero telemetry or cloud collection), then choose your installation folder.\r\n\r\n\
+         Source repository: {APP_REPOSITORY}\r\n\
          Click Next to continue."
     );
     s.lbl_welcome = make_ctrl(
@@ -1546,6 +1550,8 @@ fn register_uninstall_entry(
             set_reg_sz(hkey, "DisplayName", APP_NAME)?;
             set_reg_sz(hkey, "DisplayVersion", APP_VERSION)?;
             set_reg_sz(hkey, "Publisher", APP_PUBLISHER)?;
+            set_reg_sz(hkey, "URLInfoAbout", APP_REPOSITORY)?;
+            set_reg_sz(hkey, "HelpLink", APP_REPOSITORY)?;
             set_reg_sz(hkey, "DisplayIcon", &format!("{},0", app_exe.display()))?;
             set_reg_sz(hkey, "InstallLocation", &install_dir.display().to_string())?;
             set_reg_sz(

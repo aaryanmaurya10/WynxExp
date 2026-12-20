@@ -2,6 +2,8 @@
 
 **Product:** WynxExp  
 **Version:** 1.0.0  
+**Author:** Aaryan Maurya ([@aaryanmaurya10](https://github.com/aaryanmaurya10))  
+**Repository:** https://github.com/aaryanmaurya10/WynxExp  
 **Platform:** Microsoft Windows 10 / Windows 11 (x64)
 
 ---

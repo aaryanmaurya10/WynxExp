@@ -1,7 +1,8 @@
 ; Optional Inno Setup 6 script if building with ISCC.exe
 #define MyAppName "WynxExp"
 #define MyAppVersion "1.0.0"
-#define MyAppPublisher "WynxExp Contributors"
+#define MyAppPublisher "Aaryan Maurya (@aaryanmaurya10)"
+#define MyAppURL "https://github.com/aaryanmaurya10/WynxExp"
 #define MyAppExeName "WynxExp.exe"
 
 [Setup]

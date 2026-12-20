@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to **WynxExp** and the **WynxExp Setup Wizard** are documented in this file.
+All notable changes to **WynxExp** (by **Aaryan Maurya** / [@aaryanmaurya10](https://github.com/aaryanmaurya10)) and the **WynxExp Setup Wizard** are documented in this file.
 
 ## [1.0.0] — 2026-12-20
 

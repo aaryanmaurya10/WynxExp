@@ -253,12 +253,29 @@ pub fn draw_settings_tab_view(
         }
     }
 
-    // Config file path caption cleanly at bottom
-    if cy + 28.0 > vis_top && cy < vis_bot {
+    // Config file path & authorship caption cleanly at bottom
+    if cy + 44.0 > vis_top && cy < vis_bot {
+        frame.scene_texts.push(TextSpan {
+            text: format!(
+                "WynxExp v{} · Created by {} (@{}) · {}",
+                env!("CARGO_PKG_VERSION"),
+                wynx_core::WYNXEXP_AUTHOR,
+                wynx_core::WYNXEXP_GITHUB_USER,
+                wynx_core::WYNXEXP_REPOSITORY
+            ),
+            x: content_x + 4.0,
+            y: cy + 2.0,
+            max_w: content_w - 8.0,
+            max_h: 18.0,
+            font_size: 11.5,
+            line_height: 16.0,
+            color: theme.text_secondary,
+            bold: false,
+        });
         frame.scene_texts.push(TextSpan {
             text: format!("Config saved at: {}", wynx_core::AppConfig::config_path().display()),
             x: content_x + 4.0,
-            y: cy + 4.0,
+            y: cy + 22.0,
             max_w: content_w - 8.0,
             max_h: 18.0,
             font_size: 11.5,
@@ -267,7 +284,7 @@ pub fn draw_settings_tab_view(
             bold: false,
         });
     }
-    cy += 36.0;
+    cy += 52.0;
 
     state.options_content_height = (cy - start_y) + 32.0;
     state.clamp_scroll(lb.h);

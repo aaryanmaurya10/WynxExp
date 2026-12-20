@@ -46,9 +46,12 @@ use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{CursorIcon, Icon, Window, WindowId};
 use wynx_core::{
     AppConfig, BackdropMode, BackgroundStyle, ColorPalettePreset, HOME_SENTINEL, OPTIONS_SENTINEL,
-    RECYCLE_BIN_SENTINEL, extract_best_accents_from_rgba, is_home_path, is_options_path,
-    is_recycle_bin_path,
+    RECYCLE_BIN_SENTINEL, WYNXEXP_AUTHOR, WYNXEXP_PROVENANCE, WYNXEXP_REPOSITORY,
+    extract_best_accents_from_rgba, is_home_path, is_options_path, is_recycle_bin_path,
 };
+
+#[used]
+static WYNXEXP_AUTHORSHIP_MARKER: &str = WYNXEXP_PROVENANCE;
 use wynx_fs::direct_io::unique_dest_path;
 use wynx_fs::{
     ArchiveFormat, DirEntryItem, FsEngine, ListSort, OpKind, ThumbnailBitmap, decode_image_rgba,
@@ -2645,7 +2648,7 @@ impl WynxApp {
     }
 }
 
-const WYNX_APP_USER_MODEL_ID: &str = "WynxExp.FileExplorer.1";
+const WYNX_APP_USER_MODEL_ID: &str = "AaryanMaurya.WynxExp.1";
 
 fn configure_taskbar_identity(window: &Window) {
     let Some(hwnd) = extract_hwnd(window) else {
@@ -2980,13 +2983,13 @@ fn main() -> Result<()> {
         .init();
 
     unsafe {
-        let _ = SetCurrentProcessExplicitAppUserModelID(w!("WynxExp.FileExplorer.1"));
+        let _ = SetCurrentProcessExplicitAppUserModelID(w!("AaryanMaurya.WynxExp.1"));
     }
 
     let event_loop = EventLoop::<AppEvent>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     let mut app = WynxApp::new(proxy)?;
-    info!("Starting WynxExp desktop shell");
+    info!(author = WYNXEXP_AUTHOR, repo = WYNXEXP_REPOSITORY, "Starting WynxExp desktop shell");
     event_loop.run_app(&mut app)?;
     if let Some(rt) = app.rt.take() {
         rt.shutdown_background();

@@ -12,7 +12,9 @@ use wynx_indexer::{IndexerConfig, IndexerEngine};
 #[derive(Parser)]
 #[command(
     name = "wynx-cli",
-    about = "WynxExp Milestone 1 MFT/USN indexer CLI & search benchmark"
+    version,
+    author = wynx_core::WYNXEXP_AUTHOR,
+    about = "WynxExp MFT/USN indexer CLI & search benchmark"
 )]
 struct Cli {
     #[command(subcommand)]

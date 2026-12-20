@@ -1,4 +1,8 @@
 # WynxExp
+
+> **GitHub Repository Description (copy into your repository's "About" field):**
+> High-performance Windows File Explorer in Rust with NTFS MFT/USN instant search, non-blocking Tokio/Win32 CRUD, cross-app OLE drag-and-drop, and a GPU-accelerated `wgpu` Liquid Glass UI.
+
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20(x64)-0078D4?logo=windows)](https://www.microsoft.com/windows)
 [![Language](https://img.shields.io/badge/rust-2024%20edition-orange?logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
@@ -56,7 +60,7 @@
 
 ### Option 1: Install Prebuilt Release (End Users)
 
-1. Download the latest **`WynxExpSetup-v<version>-win64.exe`** (or the Portable ZIP) from the [Releases](../../releases) page.
+1. Download the latest **`WynxExpSetup-v<version>-win64.exe`** (or the Portable ZIP) from the [Releases](https://github.com/aaryanmaurya10/WynxExp/releases) page.
 2. Run the setup wizard, review the Terms & Conditions and Privacy Policy, choose your install location, and launch **WynxExp**.
 
 ### Option 2: Build from Source (Developers)
@@ -90,6 +94,8 @@ cargo run --release -p wynx-cli -- query "ext:rs,toml glass"
 
 ---
 
-## License
+## Author & License
+
+Created and maintained by **Aaryan Maurya** ([@aaryanmaurya10](https://github.com/aaryanmaurya10)) · Official Repository: [aaryanmaurya10/WynxExp](https://github.com/aaryanmaurya10/WynxExp)
 
 Dual-licensed under either of [Apache License, Version 2.0](http://www.apache.org/licenses/LICENSE-2.0) or [MIT License](http://opensource.org/licenses/MIT), at your option. See [LICENSE](LICENSE).

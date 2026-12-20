@@ -15,8 +15,9 @@ members = [
 [workspace.package]
 version = "1.0.0"
 edition = "2024"
-authors = ["WynxExp Contributors"]
+authors = ["Aaryan Maurya (@aaryanmaurya10)"]
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/aaryanmaurya10/WynxExp"
 
 [workspace.dependencies]
 anyhow = "1.0"

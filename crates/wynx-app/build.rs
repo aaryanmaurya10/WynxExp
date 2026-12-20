@@ -45,11 +45,12 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "CompanyName", "WynxExp\0"
-      VALUE "FileDescription", "WynxExp - Liquid Glass Windows File Explorer\0"
+      VALUE "CompanyName", "Aaryan Maurya (@aaryanmaurya10)\0"
+      VALUE "Comments", "WynxExp by Aaryan Maurya - https://github.com/aaryanmaurya10/WynxExp\0"
+      VALUE "FileDescription", "WynxExp - Liquid Glass Windows File Explorer (by Aaryan Maurya)\0"
       VALUE "FileVersion", "{ver_quad_dot}\0"
       VALUE "InternalName", "WynxExp.exe\0"
-      VALUE "LegalCopyright", "Copyright (C) 2026 WynxExp\0"
+      VALUE "LegalCopyright", "Copyright (C) 2026 Aaryan Maurya (@aaryanmaurya10)\0"
       VALUE "OriginalFilename", "WynxExp.exe\0"
       VALUE "ProductName", "WynxExp\0"
       VALUE "ProductVersion", "{pkg_ver}\0"

@@ -53,8 +53,8 @@ fn main() {
     let manifest_content = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="{ver_quad_dot}" processorArchitecture="*" name="WynxExp.Setup" type="win32"/>
-  <description>WynxExp v{pkg_ver} Setup Wizard</description>
+  <assemblyIdentity version="{ver_quad_dot}" processorArchitecture="*" name="AaryanMaurya.WynxExp.Setup" type="win32"/>
+  <description>WynxExp v{pkg_ver} Setup Wizard by Aaryan Maurya (@aaryanmaurya10)</description>
   <dependency>
     <dependentAssembly>
       <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
@@ -92,11 +92,12 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "CompanyName", "WynxExp\0"
-      VALUE "FileDescription", "WynxExp v{pkg_ver} Setup Wizard\0"
+      VALUE "CompanyName", "Aaryan Maurya (@aaryanmaurya10)\0"
+      VALUE "Comments", "WynxExp Setup by Aaryan Maurya - https://github.com/aaryanmaurya10/WynxExp\0"
+      VALUE "FileDescription", "WynxExp v{pkg_ver} Setup Wizard (by Aaryan Maurya)\0"
       VALUE "FileVersion", "{ver_quad_dot}\0"
       VALUE "InternalName", "WynxExpSetup.exe\0"
-      VALUE "LegalCopyright", "Copyright (C) 2026 WynxExp\0"
+      VALUE "LegalCopyright", "Copyright (C) 2026 Aaryan Maurya (@aaryanmaurya10)\0"
       VALUE "OriginalFilename", "WynxExpSetup-v{pkg_ver}-win64.exe\0"
       VALUE "ProductName", "WynxExp Setup\0"
       VALUE "ProductVersion", "{pkg_ver}\0"
