@@ -1,8 +1,4 @@
 # WynxExp
-
-> **GitHub Repository Description (copy into your repository's "About" field):**
-> High-performance Windows File Explorer in Rust with NTFS MFT/USN instant search, non-blocking Tokio/Win32 CRUD, cross-app OLE drag-and-drop, and a GPU-accelerated `wgpu` Liquid Glass UI.
-
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20(x64)-0078D4?logo=windows)](https://www.microsoft.com/windows)
 [![Language](https://img.shields.io/badge/rust-2024%20edition-orange?logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
