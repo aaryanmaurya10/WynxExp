@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use wynx_core::{
     AppConfig, BackdropMode, BackgroundStyle, BorderGlowStyle, ColorPalettePreset, FileFlags,
-    FileMatch, ThemeMode,
+    FileMatch, ThemeMode, ViewMode,
 };
 use wynx_fs::{ArchiveFormat, DirEntryItem, ListSort};
 
@@ -52,6 +52,18 @@ impl From<FileMatch> for ExplorerRow {
             ext,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ViewLayoutMetrics {
+    pub cols: usize,
+    pub cell_w: f32,
+    pub cell_h: f32,
+    pub icon_sz: f32,
+    pub gap_x: f32,
+    pub gap_y: f32,
+    pub start_x: f32,
+    pub show_column_header: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -111,6 +123,7 @@ pub enum SettingAction {
     ToggleConfirmPermanentDelete,
     ToggleShowDockLabels,
     CycleRowDensity,
+    SetViewMode(ViewMode),
     AdjustIconSize(f32),
     ResetDefaults,
 }
@@ -201,6 +214,7 @@ pub enum HitAction {
     NavBack,
     NavForward,
     NavUp,
+    RefreshDir,
     NavigatePath(PathBuf),
     OpenPath(PathBuf),
     OpenRecentFile(PathBuf),
@@ -211,12 +225,15 @@ pub enum HitAction {
     ClearRecentFiles,
     FocusPathEdit,
     FocusSearch,
+    CloseFinder,
+    InsertSearchPrefix(String),
     ClearSearch,
     NewFolder,
     CycleFilter,
     Undo,
     Redo,
     CycleSort,
+    ToggleViewMenu,
     ToggleInspector,
     ToggleSettings,
     TogglePalette,
@@ -344,6 +361,8 @@ pub struct ExplorerTab {
     pub is_loading_dir: bool,
     pub search_text: String,
     pub search_active: bool,
+    pub search_loading: bool,
+    pub search_results_query: String,
     pub search_elapsed_ms: f64,
     pub status_message: String,
 }
@@ -380,6 +399,8 @@ impl ExplorerTab {
             is_loading_dir: !is_home && !is_options,
             search_text: String::new(),
             search_active: false,
+            search_loading: false,
+            search_results_query: String::new(),
             search_elapsed_ms: 0.0,
             status_message: status,
         }
@@ -447,16 +468,27 @@ pub struct ExplorerState {
     pub scroll_y: f32,
     pub target_scroll_y: f32,
     pub home_content_height: f32,
+    pub last_list_w: f32,
     pub row_height: f32,
     pub sort: ListSort,
     pub filter: ViewFilter,
     pub is_loading_dir: bool,
 
+    pub finder_open: bool,
+    pub finder_anim: f32,
     pub search_focused: bool,
     pub search_text: String,
+    pub search_cursor: usize,
+    pub search_sel_anchor: Option<usize>,
     pub search_active: bool,
+    pub search_loading: bool,
+    pub search_results_query: String,
     pub search_elapsed_ms: f64,
     pub service_connected: bool,
+
+    pub view_menu_open: bool,
+    pub view_menu_anim: f32,
+    pub view_menu_anchor: Option<(f32, f32)>,
 
     pub show_inspector: bool,
     pub settings_open: bool,
@@ -535,6 +567,7 @@ impl ExplorerState {
         let init_accent = config.appearance.accent_rgb;
         let init_secondary = config.appearance.accent_secondary_rgb;
         let init_tint = config.appearance.tint_rgb;
+        let show_inspector = config.features.show_inspector;
         let initial_tab = ExplorerTab::new(1, initial_dir.clone());
         Self {
             tabs: vec![initial_tab],
@@ -558,16 +591,26 @@ impl ExplorerState {
             scroll_y: 0.0,
             target_scroll_y: 0.0,
             home_content_height: 0.0,
+            last_list_w: 800.0,
             row_height,
             sort: ListSort::NameAsc,
             filter: ViewFilter::All,
             is_loading_dir: false,
+            finder_open: false,
+            finder_anim: 0.0,
             search_focused: false,
             search_text: String::new(),
+            search_cursor: 0,
+            search_sel_anchor: None,
             search_active: false,
+            search_loading: false,
+            search_results_query: String::new(),
             search_elapsed_ms: 0.0,
             service_connected: false,
-            show_inspector: true,
+            view_menu_open: false,
+            view_menu_anim: 0.0,
+            view_menu_anchor: None,
+            show_inspector,
             settings_open: false,
             options_tab: OptionsTab::Appearance,
             options_content_height: 0.0,
@@ -639,6 +682,8 @@ impl ExplorerState {
             tab.is_loading_dir = self.is_loading_dir;
             tab.search_text = self.search_text.clone();
             tab.search_active = self.search_active;
+            tab.search_loading = self.search_loading;
+            tab.search_results_query = self.search_results_query.clone();
             tab.search_elapsed_ms = self.search_elapsed_ms;
             tab.status_message = self.status_message.clone();
         }
@@ -662,6 +707,8 @@ impl ExplorerState {
             self.is_loading_dir = tab.is_loading_dir;
             self.search_text = tab.search_text;
             self.search_active = tab.search_active;
+            self.search_loading = tab.search_loading;
+            self.search_results_query = tab.search_results_query;
             self.search_elapsed_ms = tab.search_elapsed_ms;
             self.status_message = tab.status_message;
             self.hovered_idx = None;
@@ -763,12 +810,17 @@ impl ExplorerState {
     }
 
     #[must_use]
+    pub fn drop_target_at(&self, mx: f32, my: f32) -> Option<&DropTargetHitBox> {
+        self.drop_targets.iter().rev().find(|d| d.contains(mx, my))
+    }
+
+    #[must_use]
     pub fn active_drop_target(&self) -> Option<&DropTargetHitBox> {
         if self.drag_state.is_none() {
             return None;
         }
         let (mx, my) = self.mouse_pos;
-        self.drop_targets.iter().rev().find(|d| d.contains(mx, my))
+        self.drop_target_at(mx, my)
     }
 
     #[must_use]
@@ -786,13 +838,86 @@ impl ExplorerState {
         !self.search_active && wynx_core::is_recycle_bin_path(&self.current_dir)
     }
 
+    #[must_use]
+    pub fn view_metrics(&self, body_x: f32, body_w: f32) -> ViewLayoutMetrics {
+        let zoom = (self.config.appearance.icon_size / 20.0).clamp(0.75, 2.50);
+        let avail = (body_w - 24.0).max(160.0);
+        let make_grid = |icon_sz: f32, min_cw: f32, extra_h: f32, gap_x: f32, gap_y: f32| {
+            let cols = ((avail + gap_x) / (min_cw + gap_x)).floor().max(1.0) as usize;
+            let cell_w =
+                ((avail - gap_x * (cols.saturating_sub(1) as f32)) / cols as f32).max(min_cw * 0.78);
+            ViewLayoutMetrics {
+                cols,
+                cell_w,
+                cell_h: icon_sz + extra_h,
+                icon_sz,
+                gap_x,
+                gap_y,
+                start_x: body_x + 8.0,
+                show_column_header: false,
+            }
+        };
+
+        match self.config.features.view_mode {
+            ViewMode::ExtraLargeIcons => {
+                let icon_sz = (84.0 * (0.85 + 0.15 * zoom)).clamp(64.0, 128.0);
+                make_grid(icon_sz, (icon_sz + 44.0).clamp(112.0, 180.0), 48.0, 12.0, 12.0)
+            }
+            ViewMode::LargeIcons => {
+                let icon_sz = (56.0 * (0.85 + 0.15 * zoom)).clamp(44.0, 96.0);
+                make_grid(icon_sz, (icon_sz + 38.0).clamp(88.0, 148.0), 42.0, 10.0, 10.0)
+            }
+            ViewMode::MediumIcons => {
+                let icon_sz = (38.0 * (0.85 + 0.15 * zoom)).clamp(30.0, 68.0);
+                make_grid(icon_sz, (icon_sz + 34.0).clamp(72.0, 120.0), 36.0, 8.0, 8.0)
+            }
+            ViewMode::SmallIcons => {
+                let icon_sz = (18.0 * (0.85 + 0.15 * zoom)).clamp(14.0, 32.0);
+                make_grid(icon_sz, 186.0, 14.0_f32.max(32.0 - icon_sz), 8.0, 4.0)
+            }
+            ViewMode::List => {
+                let icon_sz = (20.0 * (0.85 + 0.15 * zoom)).clamp(16.0, 36.0);
+                make_grid(icon_sz, 232.0, 14.0_f32.max(32.0 - icon_sz), 8.0, 4.0)
+            }
+            ViewMode::Details => ViewLayoutMetrics {
+                cols: 1,
+                cell_w: (body_w - 12.0).max(40.0),
+                cell_h: self.row_height,
+                icon_sz: self.config.appearance.icon_size.clamp(14.0, 72.0),
+                gap_x: 0.0,
+                gap_y: 0.0,
+                start_x: body_x,
+                show_column_header: true,
+            },
+            ViewMode::Tiles => {
+                let icon_sz = (38.0 * (0.85 + 0.15 * zoom)).clamp(28.0, 56.0);
+                make_grid(icon_sz, 252.0, 22.0_f32.max(58.0 - icon_sz), 10.0, 8.0)
+            }
+            ViewMode::Content => {
+                let icon_sz = (34.0 * (0.85 + 0.15 * zoom)).clamp(26.0, 54.0);
+                ViewLayoutMetrics {
+                    cols: 1,
+                    cell_w: (body_w - 16.0).max(160.0),
+                    cell_h: (icon_sz + 24.0).max(56.0),
+                    icon_sz,
+                    gap_x: 0.0,
+                    gap_y: 4.0,
+                    start_x: body_x + 4.0,
+                    show_column_header: false,
+                }
+            }
+        }
+    }
+
     pub fn max_scroll(&self, list_height: f32) -> f32 {
         let total_h = if self.is_home() {
             self.home_content_height
         } else if self.is_options() {
             self.options_content_height
         } else {
-            self.entries.len() as f32 * self.row_height
+            let m = self.view_metrics(0.0, self.last_list_w);
+            let rows = self.entries.len().div_ceil(m.cols.max(1));
+            rows as f32 * (m.cell_h + m.gap_y)
         };
         (total_h - list_height + 70.0).max(0.0)
     }
@@ -832,6 +957,8 @@ impl ExplorerState {
                 0.0
             };
             self.context_anim = if self.context_menu.is_some() { 1.0 } else { 0.0 };
+            self.finder_anim = if self.finder_open { 1.0 } else { 0.0 };
+            self.view_menu_anim = if self.view_menu_open { 1.0 } else { 0.0 };
             if let Some(hx) = self.dock_hover_x {
                 self.dock_hover_anim_x = hx;
                 self.dock_hover_alpha = 1.0;
@@ -891,13 +1018,31 @@ impl ExplorerState {
             active = true;
         }
 
-        // 3. Context menu glide
+        // 3. Context menu, View menu & Spotlight Finder glides
         let ctx_target = if self.context_menu.is_some() { 1.0 } else { 0.0 };
         if (ctx_target - self.context_anim).abs() < 0.01 {
             self.context_anim = ctx_target;
         } else {
             let k = 1.0 - (-22.0 * dt).exp();
             self.context_anim += (ctx_target - self.context_anim) * k;
+            active = true;
+        }
+
+        let view_target = if self.view_menu_open { 1.0 } else { 0.0 };
+        if (view_target - self.view_menu_anim).abs() < 0.01 {
+            self.view_menu_anim = view_target;
+        } else {
+            let k = 1.0 - (-22.0 * dt).exp();
+            self.view_menu_anim += (view_target - self.view_menu_anim) * k;
+            active = true;
+        }
+
+        let finder_target = if self.finder_open { 1.0 } else { 0.0 };
+        if (finder_target - self.finder_anim).abs() < 0.008 {
+            self.finder_anim = finder_target;
+        } else {
+            let kf = 1.0 - (-15.0 * dt).exp();
+            self.finder_anim += (finder_target - self.finder_anim) * kf;
             active = true;
         }
 
@@ -1062,12 +1207,15 @@ impl ExplorerState {
     }
 
     pub fn ensure_visible(&mut self, idx: usize, list_height: f32) {
-        let top = idx as f32 * self.row_height;
-        let bot = top + self.row_height;
+        let m = self.view_metrics(0.0, self.last_list_w);
+        let row_idx = idx / m.cols.max(1);
+        let pitch = m.cell_h + m.gap_y;
+        let top = row_idx as f32 * pitch;
+        let bot = top + m.cell_h;
         if top < self.target_scroll_y {
             self.target_scroll_y = top;
-        } else if bot > self.target_scroll_y + (list_height - 76.0).max(self.row_height) {
-            self.target_scroll_y = (bot - (list_height - 76.0).max(self.row_height)).max(0.0);
+        } else if bot > self.target_scroll_y + (list_height - 76.0).max(pitch) {
+            self.target_scroll_y = (bot - (list_height - 76.0).max(pitch)).max(0.0);
         }
         if self.config.appearance.reduced_motion {
             self.scroll_y = self.target_scroll_y;
@@ -1238,12 +1386,20 @@ impl ExplorerState {
                 self.config.features.row_density = self.config.features.row_density.next();
                 self.recalc_row_height();
             }
+            SettingAction::SetViewMode(mode) => {
+                self.config.features.view_mode = mode;
+                self.view_menu_open = false;
+                self.scroll_y = 0.0;
+                self.target_scroll_y = 0.0;
+                self.status_message = format!("View: {}", mode.label());
+            }
             SettingAction::AdjustIconSize(delta) => {
                 let _ = self.adjust_icon_size(delta);
             }
             SettingAction::ResetDefaults => {
                 self.config.appearance = Default::default();
                 self.config.features = Default::default();
+                self.show_inspector = self.config.features.show_inspector;
                 self.recalc_row_height();
                 self.gpu_fallback_active = false;
                 self.slow_frame_streak = 0;
@@ -1260,6 +1416,222 @@ impl ExplorerState {
         idxs.into_iter()
             .filter_map(|i| self.entries.get(i).map(|r| r.full_path.clone()))
             .collect()
+    }
+
+    pub fn sync_search_cursor_bounds(&mut self) {
+        let len = self.search_text.len();
+        let clamp_boundary = |idx: usize| -> usize {
+            let mut p = idx.min(len);
+            while p > 0 && !self.search_text.is_char_boundary(p) {
+                p -= 1;
+            }
+            p
+        };
+        self.search_cursor = clamp_boundary(self.search_cursor);
+        self.search_sel_anchor = self
+            .search_sel_anchor
+            .map(clamp_boundary)
+            .filter(|&a| a != self.search_cursor);
+    }
+
+    #[must_use]
+    pub fn search_selection_range(&self) -> Option<(usize, usize)> {
+        let anchor = self.search_sel_anchor?;
+        let cur = self.search_cursor.min(self.search_text.len());
+        let anc = anchor.min(self.search_text.len());
+        if cur == anc {
+            None
+        } else {
+            Some((cur.min(anc), cur.max(anc)))
+        }
+    }
+
+    #[must_use]
+    pub fn search_selected_text(&self) -> Option<&str> {
+        let (lo, hi) = self.search_selection_range()?;
+        self.search_text.get(lo..hi)
+    }
+
+    pub fn search_select_all(&mut self) {
+        if self.search_text.is_empty() {
+            self.search_cursor = 0;
+            self.search_sel_anchor = None;
+        } else {
+            self.search_sel_anchor = Some(0);
+            self.search_cursor = self.search_text.len();
+        }
+    }
+
+    pub fn search_move_cursor(&mut self, new_pos: usize, extend_sel: bool) {
+        self.sync_search_cursor_bounds();
+        let len = self.search_text.len();
+        let mut target = new_pos.min(len);
+        while target > 0 && !self.search_text.is_char_boundary(target) {
+            target -= 1;
+        }
+        if extend_sel {
+            if self.search_sel_anchor.is_none() {
+                self.search_sel_anchor = Some(self.search_cursor);
+            }
+            self.search_cursor = target;
+            if self.search_sel_anchor == Some(self.search_cursor) {
+                self.search_sel_anchor = None;
+            }
+        } else {
+            self.search_cursor = target;
+            self.search_sel_anchor = None;
+        }
+    }
+
+    pub fn search_step_char(&mut self, delta: isize, extend_sel: bool) {
+        self.sync_search_cursor_bounds();
+        if !extend_sel {
+            if let Some((lo, hi)) = self.search_selection_range() {
+                self.search_cursor = if delta < 0 { lo } else { hi };
+                self.search_sel_anchor = None;
+                return;
+            }
+        }
+        let target = if delta < 0 {
+            self.search_text[..self.search_cursor]
+                .char_indices()
+                .next_back()
+                .map_or(0, |(idx, _)| idx)
+        } else if delta > 0 {
+            self.search_text[self.search_cursor..]
+                .chars()
+                .next()
+                .map_or(self.search_text.len(), |ch| self.search_cursor + ch.len_utf8())
+        } else {
+            self.search_cursor
+        };
+        self.search_move_cursor(target, extend_sel);
+    }
+
+    pub fn search_step_word(&mut self, forward: bool, extend_sel: bool) {
+        self.sync_search_cursor_bounds();
+        let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
+        let target = if !forward {
+            let mut idx = self.search_cursor;
+            while idx > 0 {
+                if let Some((prev, ch)) = self.search_text[..idx].char_indices().next_back() {
+                    if !is_word(ch) {
+                        idx = prev;
+                    } else {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+            while idx > 0 {
+                if let Some((prev, ch)) = self.search_text[..idx].char_indices().next_back() {
+                    if is_word(ch) {
+                        idx = prev;
+                    } else {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+            idx
+        } else {
+            let mut idx = self.search_cursor;
+            while idx < self.search_text.len() {
+                if let Some(ch) = self.search_text[idx..].chars().next() {
+                    if !is_word(ch) {
+                        idx += ch.len_utf8();
+                    } else {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+            while idx < self.search_text.len() {
+                if let Some(ch) = self.search_text[idx..].chars().next() {
+                    if is_word(ch) {
+                        idx += ch.len_utf8();
+                    } else {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+            idx
+        };
+        self.search_move_cursor(target, extend_sel);
+    }
+
+    pub fn search_insert_str(&mut self, s: &str) {
+        self.sync_search_cursor_bounds();
+        if let Some((lo, hi)) = self.search_selection_range() {
+            self.search_text.replace_range(lo..hi, s);
+            self.search_cursor = lo + s.len();
+        } else {
+            self.search_text.insert_str(self.search_cursor, s);
+            self.search_cursor += s.len();
+        }
+        self.search_sel_anchor = None;
+    }
+
+    pub fn search_backspace(&mut self, word: bool) {
+        self.sync_search_cursor_bounds();
+        if let Some((lo, hi)) = self.search_selection_range() {
+            self.search_text.drain(lo..hi);
+            self.search_cursor = lo;
+            self.search_sel_anchor = None;
+            return;
+        }
+        if self.search_cursor == 0 {
+            return;
+        }
+        let end = self.search_cursor;
+        if word {
+            self.search_step_word(false, false);
+        } else {
+            self.search_step_char(-1, false);
+        }
+        let start = self.search_cursor;
+        if start < end {
+            self.search_text.drain(start..end);
+        }
+        self.search_sel_anchor = None;
+    }
+
+    pub fn search_delete_forward(&mut self, word: bool) {
+        self.sync_search_cursor_bounds();
+        if let Some((lo, hi)) = self.search_selection_range() {
+            self.search_text.drain(lo..hi);
+            self.search_cursor = lo;
+            self.search_sel_anchor = None;
+            return;
+        }
+        if self.search_cursor >= self.search_text.len() {
+            return;
+        }
+        let start = self.search_cursor;
+        if word {
+            self.search_step_word(true, false);
+        } else {
+            self.search_step_char(1, false);
+        }
+        let end = self.search_cursor;
+        if end > start {
+            self.search_text.drain(start..end);
+            self.search_cursor = start;
+        }
+        self.search_sel_anchor = None;
+    }
+
+    pub fn clear_search_input(&mut self) {
+        self.search_text.clear();
+        self.search_cursor = 0;
+        self.search_sel_anchor = None;
+        self.search_loading = false;
+        self.search_results_query.clear();
     }
 }
 
@@ -1339,5 +1711,64 @@ mod tests {
         );
         st.apply_setting_action(SettingAction::ToggleShowHidden);
         assert_eq!(st.config.features.show_hidden, initial);
+    }
+
+    #[test]
+    fn view_mode_updates_config_and_layout_metrics() {
+        let mut st = ExplorerState::new(
+            PathBuf::from(wynx_core::HOME_SENTINEL),
+            Vec::new(),
+            AppConfig::default(),
+            true,
+        );
+        st.view_menu_open = true;
+        st.apply_setting_action(SettingAction::SetViewMode(ViewMode::Tiles));
+        assert_eq!(st.config.features.view_mode, ViewMode::Tiles);
+        assert!(!st.view_menu_open);
+        let tiles_m = st.view_metrics(0.0, 900.0);
+        assert!(tiles_m.cols >= 2);
+        assert!(tiles_m.cell_h >= 58.0);
+
+        st.apply_setting_action(SettingAction::SetViewMode(ViewMode::Content));
+        assert_eq!(st.config.features.view_mode, ViewMode::Content);
+        let content_m = st.view_metrics(0.0, 900.0);
+        assert_eq!(content_m.cols, 1);
+        assert!(content_m.cell_h >= 56.0);
+    }
+
+    #[test]
+    fn finder_text_selection_ctrl_a_and_shift_motion() {
+        let mut st = ExplorerState::new(
+            PathBuf::from(wynx_core::HOME_SENTINEL),
+            Vec::new(),
+            AppConfig::default(),
+            true,
+        );
+        st.search_insert_str("hello world");
+        assert_eq!(st.search_text, "hello world");
+        assert_eq!(st.search_cursor, 11);
+        assert_eq!(st.search_selection_range(), None);
+
+        st.search_select_all();
+        assert_eq!(st.search_selection_range(), Some((0, 11)));
+        assert_eq!(st.search_selected_text(), Some("hello world"));
+
+        // Shift+Left shrinks selection from the end toward cursor.
+        st.search_step_char(-1, true);
+        assert_eq!(st.search_cursor, 10);
+        assert_eq!(st.search_selection_range(), Some((0, 10)));
+
+        // Typing replaces only the selected range.
+        st.search_insert_str("X");
+        assert_eq!(st.search_text, "Xd");
+        assert_eq!(st.search_cursor, 1);
+        assert_eq!(st.search_selection_range(), None);
+
+        // Shift+End selects from cursor to end and Backspace removes it cleanly.
+        st.search_move_cursor(st.search_text.len(), true);
+        assert_eq!(st.search_selected_text(), Some("d"));
+        st.search_backspace(false);
+        assert_eq!(st.search_text, "X");
+        assert_eq!(st.search_cursor, 1);
     }
 }

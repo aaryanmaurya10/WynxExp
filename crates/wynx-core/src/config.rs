@@ -212,6 +212,60 @@ impl RowDensity {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ViewMode {
+    ExtraLargeIcons,
+    LargeIcons,
+    MediumIcons,
+    SmallIcons,
+    List,
+    #[default]
+    Details,
+    Tiles,
+    Content,
+}
+
+impl ViewMode {
+    pub const ALL: [Self; 8] = [
+        Self::ExtraLargeIcons,
+        Self::LargeIcons,
+        Self::MediumIcons,
+        Self::SmallIcons,
+        Self::List,
+        Self::Details,
+        Self::Tiles,
+        Self::Content,
+    ];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ExtraLargeIcons => "Extra large icons",
+            Self::LargeIcons => "Large icons",
+            Self::MediumIcons => "Medium icons",
+            Self::SmallIcons => "Small icons",
+            Self::List => "List",
+            Self::Details => "Details",
+            Self::Tiles => "Tiles",
+            Self::Content => "Content",
+        }
+    }
+
+    #[must_use]
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            Self::ExtraLargeIcons => "XL",
+            Self::LargeIcons => "LG",
+            Self::MediumIcons => "MD",
+            Self::SmallIcons => "SM",
+            Self::List => "LIST",
+            Self::Details => "VIEW",
+            Self::Tiles => "TILES",
+            Self::Content => "CONTENT",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppearanceConfig {
@@ -413,8 +467,12 @@ pub struct FeaturesConfig {
     pub confirm_permanent_delete: bool,
     /// Show uppercase labels beneath icons in the centered Glass Navigation dock.
     pub show_dock_labels: bool,
+    /// Show the right-hand Inspector preview pane.
+    pub show_inspector: bool,
     /// Row vertical density.
     pub row_density: RowDensity,
+    /// Active directory view style (icons, list, details, tiles, content).
+    pub view_mode: ViewMode,
     /// Resizable Locations sidebar width in logical pixels.
     pub sidebar_width: f32,
     /// Resizable Inspector panel width in logical pixels.
@@ -429,7 +487,9 @@ impl Default for FeaturesConfig {
             use_recycle_bin: true,
             confirm_permanent_delete: true,
             show_dock_labels: true,
+            show_inspector: true,
             row_density: RowDensity::Standard,
+            view_mode: ViewMode::Details,
             sidebar_width: 236.0,
             inspector_width: 272.0,
         }
@@ -540,11 +600,20 @@ pub struct AppConfig {
 impl AppConfig {
     #[must_use]
     pub fn config_path() -> PathBuf {
-        if let Ok(appdata) = std::env::var("APPDATA") {
-            PathBuf::from(appdata).join("WynxExp").join("config.toml")
-        } else {
-            PathBuf::from("wynxexp_config.toml")
+        if let Some(appdata) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+            return PathBuf::from(appdata).join("WynxExp").join("config.toml");
         }
+        if let Some(home) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
+            return PathBuf::from(home)
+                .join("AppData")
+                .join("Roaming")
+                .join("WynxExp")
+                .join("config.toml");
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            return PathBuf::from(local).join("WynxExp").join("config.toml");
+        }
+        PathBuf::from("wynxexp_config.toml")
     }
 
     pub fn load_from(path: &Path) -> Result<Self> {
@@ -553,9 +622,31 @@ impl AppConfig {
         }
         let raw = fs::read_to_string(path)
             .with_context(|| format!("failed to read config {}", path.display()))?;
-        let parsed: Self = toml::from_str(&raw)
+        let clean = raw.trim_start_matches('\u{FEFF}');
+        if let Ok(parsed) = toml::from_str::<Self>(clean) {
+            return Ok(parsed);
+        }
+
+        // Section-level recovery so one invalid or outdated key never discards all user options.
+        let table: toml::Table = toml::from_str(clean)
             .with_context(|| format!("failed to parse TOML config {}", path.display()))?;
-        Ok(parsed)
+        let mut recovered = Self::default();
+        if let Some(app_val) = table.get("appearance").cloned() {
+            if let Ok(app) = app_val.try_into::<AppearanceConfig>() {
+                recovered.appearance = app;
+            }
+        }
+        if let Some(feat_val) = table.get("features").cloned() {
+            if let Ok(feat) = feat_val.try_into::<FeaturesConfig>() {
+                recovered.features = feat;
+            }
+        }
+        if let Some(home_val) = table.get("home").cloned() {
+            if let Ok(home) = home_val.try_into::<HomeConfig>() {
+                recovered.home = home;
+            }
+        }
+        Ok(recovered)
     }
 
     #[must_use]
@@ -571,13 +662,14 @@ impl AppConfig {
         }
         let text = toml::to_string_pretty(self).context("failed to serialize AppConfig to TOML")?;
         let tmp = path.with_extension("toml.tmp");
-        fs::write(&tmp, text.as_bytes())
-            .with_context(|| format!("failed to write temp config {}", tmp.display()))?;
-        if path.exists() {
-            let _ = fs::remove_file(path);
+        if fs::write(&tmp, text.as_bytes()).is_ok() {
+            if fs::rename(&tmp, path).is_ok() {
+                return Ok(());
+            }
+            let _ = fs::remove_file(&tmp);
         }
-        fs::rename(&tmp, path)
-            .with_context(|| format!("failed to move temp config into {}", path.display()))?;
+        fs::write(path, text.as_bytes())
+            .with_context(|| format!("failed to write config {}", path.display()))?;
         Ok(())
     }
 
@@ -599,6 +691,7 @@ mod tests {
         cfg.appearance.reduced_transparency = true;
         cfg.features.show_hidden = false;
         cfg.features.row_density = RowDensity::Comfortable;
+        cfg.features.view_mode = ViewMode::Tiles;
 
         let tmp = std::env::temp_dir().join(format!("wynx_cfg_test_{}.toml", std::process::id()));
         cfg.save_to(&tmp).unwrap();
@@ -609,6 +702,40 @@ mod tests {
         assert!(loaded.appearance.reduced_transparency);
         assert!(!loaded.features.show_hidden);
         assert_eq!(loaded.features.row_density, RowDensity::Comfortable);
+        assert_eq!(loaded.features.view_mode, ViewMode::Tiles);
+        let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn config_full_populated_roundtrip_preserves_every_option() {
+        let mut cfg = AppConfig::default();
+        cfg.appearance.theme = ThemeMode::Light;
+        cfg.appearance.palette = ColorPalettePreset::Custom;
+        cfg.appearance.backdrop = BackdropMode::Acrylic;
+        cfg.appearance.background_style = BackgroundStyle::CustomImage;
+        cfg.appearance.background_image = Some(PathBuf::from(r"C:\Wallpapers\hero.png"));
+        cfg.appearance.accent_rgb = [0.91, 0.27, 0.55];
+        cfg.appearance.accent_secondary_rgb = [0.18, 0.72, 0.94];
+        cfg.appearance.glowing_gradient_borders = false;
+        cfg.appearance.border_glow_style = BorderGlowStyle::AuroraEmerald;
+        cfg.appearance.border_glow_intensity = 1.42;
+        cfg.appearance.icon_size = 32.0;
+        cfg.features.show_hidden = false;
+        cfg.features.show_extensions = false;
+        cfg.features.show_inspector = false;
+        cfg.features.view_mode = ViewMode::Content;
+        cfg.features.sidebar_width = 280.0;
+        cfg.features.inspector_width = 320.0;
+        cfg.home.ensure_pinned(Path::new(r"C:\Projects"));
+        cfg.home
+            .record_recent_file(Path::new(r"C:\Projects\notes.txt"), 123_456);
+
+        let tmp = std::env::temp_dir().join(format!("wynx_full_cfg_{}.toml", std::process::id()));
+        // Save twice to exercise overwriting an existing file on Windows.
+        cfg.save_to(&tmp).unwrap();
+        cfg.save_to(&tmp).unwrap();
+        let loaded = AppConfig::load_from(&tmp).unwrap();
+        assert_eq!(loaded, cfg);
         let _ = fs::remove_file(&tmp);
     }
 

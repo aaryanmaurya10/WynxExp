@@ -1,6 +1,6 @@
 WYNXEXP TERMS AND CONDITIONS
 Effective Date: December 19, 2026
-Product: WynxExp 1.0.0
+Product: WynxExp 1.0.1
 Author & Maintainer: Aaryan Maurya (@aaryanmaurya10)
 Official Repository: https://github.com/aaryanmaurya10/WynxExp
 

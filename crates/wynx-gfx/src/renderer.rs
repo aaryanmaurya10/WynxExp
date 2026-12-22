@@ -139,6 +139,15 @@ pub enum VectorGlyph {
     Documents = 29,
     Eye = 30,
     EyeOff = 31,
+    Refresh = 32,
+    ViewExtraLarge = 33,
+    ViewLarge = 34,
+    ViewMedium = 35,
+    ViewSmall = 36,
+    ViewList = 37,
+    ViewDetails = 38,
+    ViewTiles = 39,
+    ViewContent = 40,
 }
 
 #[repr(C)]
@@ -237,9 +246,13 @@ pub struct FrameDrawList {
     pub fg_vector_icons: Vec<VectorIconInstance>,
     pub fg_texts: Vec<TextSpan>,
 
+    pub overlay_glass_panels: Vec<GlassPanelInstance>,
     pub overlay_rects: Vec<RectInstance>,
     pub overlay_vector_icons: Vec<VectorIconInstance>,
     pub overlay_texts: Vec<TextSpan>,
+    /// When `> 0.0`, composites and blurs the entire main UI window behind the overlay layer
+    /// (used for the centered Spotlight Finder backdrop blur).
+    pub overlay_blur_strength: f32,
 }
 
 #[repr(C)]
@@ -290,8 +303,11 @@ pub struct GfxRenderer {
 
     scene_tex: wgpu::Texture,
     scene_view: wgpu::TextureView,
+    composite_tex: wgpu::Texture,
+    composite_view: wgpu::TextureView,
     blit_bgl: wgpu::BindGroupLayout,
     blit_bg: wgpu::BindGroup,
+    overlay_blit_bgs: [wgpu::BindGroup; 5],
     blit_pipeline: wgpu::RenderPipeline,
     linear_sampler: wgpu::Sampler,
 
@@ -302,6 +318,8 @@ pub struct GfxRenderer {
     glass_pipeline: wgpu::RenderPipeline,
     glass_vbuf: wgpu::Buffer,
     glass_cap: usize,
+    overlay_glass_vbuf: wgpu::Buffer,
+    overlay_glass_cap: usize,
 
     shadow_pipeline: wgpu::RenderPipeline,
     shadow_vbuf: wgpu::Buffer,
@@ -559,6 +577,8 @@ impl GfxRenderer {
         });
 
         let (scene_tex, scene_view) = create_scene_rt(&device, config.width, config.height, format);
+        let (composite_tex, composite_view) =
+            create_scene_rt(&device, config.width, config.height, format);
 
         let blit_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("wynx_blit_bgl"),
@@ -621,6 +641,13 @@ impl GfxRenderer {
 
         let blur_pyramid =
             DualKawasePyramid::new(&device, format, config.width, config.height, &scene_view);
+        let overlay_blit_bgs = make_blit_bg_levels(
+            &device,
+            &blit_bgl,
+            &scene_view,
+            &blur_pyramid,
+            &linear_sampler,
+        );
 
         // Liquid Glass SDF pipeline
         let glass_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -913,6 +940,9 @@ impl GfxRenderer {
 
         let glass_cap = 64usize;
         let glass_vbuf = create_instance_vbuf::<GlassPanelInstance>(&device, glass_cap, "glass_vbuf");
+        let overlay_glass_cap = 16usize;
+        let overlay_glass_vbuf =
+            create_instance_vbuf::<GlassPanelInstance>(&device, overlay_glass_cap, "overlay_glass_vbuf");
         let shadow_cap = 64usize;
         let shadow_vbuf = create_instance_vbuf::<ShadowInstance>(&device, shadow_cap, "shadow_vbuf");
         let scene_rect_cap = 2048usize;
@@ -1007,8 +1037,11 @@ impl GfxRenderer {
             bg_image_size: (1, 1),
             scene_tex,
             scene_view,
+            composite_tex,
+            composite_view,
             blit_bgl,
             blit_bg,
+            overlay_blit_bgs,
             blit_pipeline,
             linear_sampler,
             blur_pyramid,
@@ -1017,6 +1050,8 @@ impl GfxRenderer {
             glass_pipeline,
             glass_vbuf,
             glass_cap,
+            overlay_glass_vbuf,
+            overlay_glass_cap,
             shadow_pipeline,
             shadow_vbuf,
             shadow_cap,
@@ -1086,11 +1121,22 @@ impl GfxRenderer {
 
         let (scene_tex, scene_view) =
             create_scene_rt(&self.device, width, height, self.config.format);
+        let (composite_tex, composite_view) =
+            create_scene_rt(&self.device, width, height, self.config.format);
         self.scene_tex = scene_tex;
         self.scene_view = scene_view;
+        self.composite_tex = composite_tex;
+        self.composite_view = composite_view;
         self.blit_bg = make_blit_bg(&self.device, &self.blit_bgl, &self.scene_view, &self.linear_sampler);
         self.blur_pyramid
             .rebuild(&self.device, width, height, &self.scene_view);
+        self.overlay_blit_bgs = make_blit_bg_levels(
+            &self.device,
+            &self.blit_bgl,
+            &self.scene_view,
+            &self.blur_pyramid,
+            &self.linear_sampler,
+        );
         self.glass_bgs = make_glass_bg_levels(
             &self.device,
             &self.glass_bgl,
@@ -1102,6 +1148,35 @@ impl GfxRenderer {
 
     pub fn size(&self) -> (u32, u32) {
         (self.config.width, self.config.height)
+    }
+
+    pub fn measure_text_width(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        line_height: f32,
+        bold: bool,
+    ) -> f32 {
+        if text.is_empty() {
+            return 0.0;
+        }
+        let mut buf = TextBuffer::new(&mut self.font_system, Metrics::new(font_size, line_height));
+        buf.set_size(&mut self.font_system, Some(4096.0), Some(line_height * 2.0));
+        let attrs = Attrs::new()
+            .family(Family::SansSerif)
+            .weight(if bold {
+                Weight::SEMIBOLD
+            } else {
+                Weight::NORMAL
+            });
+        buf.set_text(&mut self.font_system, text, attrs, Shaping::Basic);
+        buf.shape_until_scroll(&mut self.font_system, false);
+        buf.layout_runs()
+            .map(|r| {
+                let last_end = r.glyphs.last().map_or(0.0, |g| g.x + g.w);
+                r.line_w.max(last_end)
+            })
+            .fold(0.0_f32, f32::max)
     }
 
     pub fn set_background_image(&mut self, width: u32, height: u32, rgba: &[u8]) {
@@ -1267,6 +1342,14 @@ impl GfxRenderer {
         upload_instances(
             &self.device,
             &self.queue,
+            &mut self.overlay_glass_vbuf,
+            &mut self.overlay_glass_cap,
+            &frame_list.overlay_glass_panels,
+            "overlay_glass_vbuf",
+        );
+        upload_instances(
+            &self.device,
+            &self.queue,
             &mut self.overlay_rect_vbuf,
             &mut self.overlay_rect_cap,
             &frame_list.overlay_rects,
@@ -1385,8 +1468,11 @@ impl GfxRenderer {
         }
 
         // PASS 2: Dual-Kawase Blur Pyramid (uses pre-built per-level bind groups)
+        let finder_blur = frame_list.overlay_blur_strength.clamp(0.0, 1.0);
         let active_blur_idx = if frame_list.glass_panels.is_empty() {
             0
+        } else if finder_blur > 0.001 {
+            frame_list.glass_cfg.blur_levels.clamp(1, 4)
         } else {
             frame_list.glass_cfg.blur_levels.min(4)
         };
@@ -1400,8 +1486,78 @@ impl GfxRenderer {
             );
         }
 
-        // PASS 3 & 4: Swapchain Composite (Blit SceneRT -> Analytical Shadows -> Liquid Glass SDF -> Crisp Foreground)
-        {
+        // PASS 3 & 4: Composite Scene + Shadows + Glass + FG (either directly to swapchain, or to
+        // `composite_view` -> full-window blur -> `swap_view` when the centered Finder is blurring everything).
+        if finder_blur > 0.001 {
+            {
+                let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("wynx_finder_preblur_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &self.composite_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    occlusion_query_set: None,
+                    timestamp_writes: None,
+                });
+                self.encode_app_layers(&mut rpass, frame_list, active_blur_idx)?;
+            }
+
+            encoder.copy_texture_to_texture(
+                wgpu::ImageCopyTexture {
+                    texture: &self.composite_tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::ImageCopyTexture {
+                    texture: &self.scene_tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::Extent3d {
+                    width: self.config.width.max(1),
+                    height: self.config.height.max(1),
+                    depth_or_array_layers: 1,
+                },
+            );
+
+            let bg_blur_idx = if finder_blur > 0.12 { 1 } else { 0 };
+            let _ = self.blur_pyramid.execute_split(
+                &mut encoder,
+                &self.queue,
+                0.0,
+                frame_list.glass_cfg.blur_offset.max(1.4),
+                3,
+                &self.scene_view,
+            );
+
+            {
+                let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("wynx_finder_overlay_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &swap_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    occlusion_query_set: None,
+                    timestamp_writes: None,
+                });
+                rpass.set_pipeline(&self.blit_pipeline);
+                rpass.set_bind_group(0, &self.overlay_blit_bgs[bg_blur_idx], &[]);
+                rpass.draw(0..3, 0..1);
+                self.encode_overlay_layers(&mut rpass, frame_list, 3)?;
+            }
+        } else {
             let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("wynx_composite_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1416,82 +1572,8 @@ impl GfxRenderer {
                 occlusion_query_set: None,
                 timestamp_writes: None,
             });
-
-            rpass.set_pipeline(&self.blit_pipeline);
-            rpass.set_bind_group(0, &self.blit_bg, &[]);
-            rpass.draw(0..3, 0..1);
-
-            if !frame_list.shadows.is_empty() {
-                rpass.set_pipeline(&self.shadow_pipeline);
-                rpass.set_bind_group(0, &self.globals_bg, &[]);
-                rpass.set_vertex_buffer(0, self.shadow_vbuf.slice(..));
-                rpass.draw(0..6, 0..frame_list.shadows.len() as u32);
-            }
-
-            if !frame_list.glass_panels.is_empty() {
-                rpass.set_pipeline(&self.glass_pipeline);
-                rpass.set_bind_group(0, &self.globals_bg, &[]);
-                rpass.set_bind_group(1, &self.glass_bgs[active_blur_idx], &[]);
-                rpass.set_vertex_buffer(0, self.glass_vbuf.slice(..));
-                rpass.draw(0..6, 0..frame_list.glass_panels.len() as u32);
-            }
-
-            if !frame_list.fg_rects.is_empty() {
-                rpass.set_pipeline(&self.rect_pipeline);
-                rpass.set_bind_group(0, &self.globals_bg, &[]);
-                rpass.set_vertex_buffer(0, self.fg_rect_vbuf.slice(..));
-                rpass.draw(0..6, 0..frame_list.fg_rects.len() as u32);
-            }
-
-            if !frame_list.fg_icons.is_empty() {
-                rpass.set_pipeline(&self.icon_pipeline);
-                rpass.set_bind_group(0, &self.globals_bg, &[]);
-                rpass.set_bind_group(1, &self.icon_atlas.bind_group, &[]);
-                rpass.set_vertex_buffer(0, self.fg_icon_vbuf.slice(..));
-                rpass.draw(0..6, 0..frame_list.fg_icons.len() as u32);
-            }
-
-            if frame_list.brand_logo.is_some() && self.brand_logo_ready {
-                rpass.set_pipeline(&self.icon_pipeline);
-                rpass.set_bind_group(0, &self.globals_bg, &[]);
-                rpass.set_bind_group(1, &self.brand_logo_bg, &[]);
-                rpass.set_vertex_buffer(0, self.brand_logo_vbuf.slice(..));
-                rpass.draw(0..6, 0..1);
-            }
-
-            if !frame_list.fg_vector_icons.is_empty() {
-                rpass.set_pipeline(&self.vector_icon_pipeline);
-                rpass.set_bind_group(0, &self.globals_bg, &[]);
-                rpass.set_vertex_buffer(0, self.fg_vector_vbuf.slice(..));
-                rpass.draw(0..6, 0..frame_list.fg_vector_icons.len() as u32);
-            }
-
-            if !frame_list.fg_texts.is_empty() {
-                self.fg_text_renderer
-                    .render(&self.text_atlas, &self.text_viewport, &mut rpass)
-                    .context("fg glyphon render failed")?;
-            }
-
-            // PASS 5: Modals, Options, Shortcuts & Context Menus rendered cleanly above all fg layers.
-            if !frame_list.overlay_rects.is_empty() {
-                rpass.set_pipeline(&self.rect_pipeline);
-                rpass.set_bind_group(0, &self.globals_bg, &[]);
-                rpass.set_vertex_buffer(0, self.overlay_rect_vbuf.slice(..));
-                rpass.draw(0..6, 0..frame_list.overlay_rects.len() as u32);
-            }
-
-            if !frame_list.overlay_vector_icons.is_empty() {
-                rpass.set_pipeline(&self.vector_icon_pipeline);
-                rpass.set_bind_group(0, &self.globals_bg, &[]);
-                rpass.set_vertex_buffer(0, self.overlay_vector_vbuf.slice(..));
-                rpass.draw(0..6, 0..frame_list.overlay_vector_icons.len() as u32);
-            }
-
-            if !frame_list.overlay_texts.is_empty() {
-                self.overlay_text_renderer
-                    .render(&self.text_atlas, &self.text_viewport, &mut rpass)
-                    .context("overlay glyphon render failed")?;
-            }
+            self.encode_app_layers(&mut rpass, frame_list, active_blur_idx)?;
+            self.encode_overlay_layers(&mut rpass, frame_list, active_blur_idx)?;
         }
 
         self.queue.submit(std::iter::once(encoder.finish()));
@@ -1509,6 +1591,105 @@ impl GfxRenderer {
         } else {
             0.15 * dt_ms + 0.85 * self.rolling_frame_ms
         };
+        Ok(())
+    }
+
+    fn encode_app_layers<'a>(
+        &'a self,
+        rpass: &mut wgpu::RenderPass<'a>,
+        frame_list: &FrameDrawList,
+        active_blur_idx: usize,
+    ) -> Result<()> {
+        rpass.set_pipeline(&self.blit_pipeline);
+        rpass.set_bind_group(0, &self.blit_bg, &[]);
+        rpass.draw(0..3, 0..1);
+
+        if !frame_list.shadows.is_empty() {
+            rpass.set_pipeline(&self.shadow_pipeline);
+            rpass.set_bind_group(0, &self.globals_bg, &[]);
+            rpass.set_vertex_buffer(0, self.shadow_vbuf.slice(..));
+            rpass.draw(0..6, 0..frame_list.shadows.len() as u32);
+        }
+
+        if !frame_list.glass_panels.is_empty() {
+            rpass.set_pipeline(&self.glass_pipeline);
+            rpass.set_bind_group(0, &self.globals_bg, &[]);
+            rpass.set_bind_group(1, &self.glass_bgs[active_blur_idx], &[]);
+            rpass.set_vertex_buffer(0, self.glass_vbuf.slice(..));
+            rpass.draw(0..6, 0..frame_list.glass_panels.len() as u32);
+        }
+
+        if !frame_list.fg_rects.is_empty() {
+            rpass.set_pipeline(&self.rect_pipeline);
+            rpass.set_bind_group(0, &self.globals_bg, &[]);
+            rpass.set_vertex_buffer(0, self.fg_rect_vbuf.slice(..));
+            rpass.draw(0..6, 0..frame_list.fg_rects.len() as u32);
+        }
+
+        if !frame_list.fg_icons.is_empty() {
+            rpass.set_pipeline(&self.icon_pipeline);
+            rpass.set_bind_group(0, &self.globals_bg, &[]);
+            rpass.set_bind_group(1, &self.icon_atlas.bind_group, &[]);
+            rpass.set_vertex_buffer(0, self.fg_icon_vbuf.slice(..));
+            rpass.draw(0..6, 0..frame_list.fg_icons.len() as u32);
+        }
+
+        if frame_list.brand_logo.is_some() && self.brand_logo_ready {
+            rpass.set_pipeline(&self.icon_pipeline);
+            rpass.set_bind_group(0, &self.globals_bg, &[]);
+            rpass.set_bind_group(1, &self.brand_logo_bg, &[]);
+            rpass.set_vertex_buffer(0, self.brand_logo_vbuf.slice(..));
+            rpass.draw(0..6, 0..1);
+        }
+
+        if !frame_list.fg_vector_icons.is_empty() {
+            rpass.set_pipeline(&self.vector_icon_pipeline);
+            rpass.set_bind_group(0, &self.globals_bg, &[]);
+            rpass.set_vertex_buffer(0, self.fg_vector_vbuf.slice(..));
+            rpass.draw(0..6, 0..frame_list.fg_vector_icons.len() as u32);
+        }
+
+        if !frame_list.fg_texts.is_empty() {
+            self.fg_text_renderer
+                .render(&self.text_atlas, &self.text_viewport, rpass)
+                .context("fg glyphon render failed")?;
+        }
+        Ok(())
+    }
+
+    fn encode_overlay_layers<'a>(
+        &'a self,
+        rpass: &mut wgpu::RenderPass<'a>,
+        frame_list: &FrameDrawList,
+        overlay_blur_idx: usize,
+    ) -> Result<()> {
+        if !frame_list.overlay_glass_panels.is_empty() {
+            rpass.set_pipeline(&self.glass_pipeline);
+            rpass.set_bind_group(0, &self.globals_bg, &[]);
+            rpass.set_bind_group(1, &self.glass_bgs[overlay_blur_idx], &[]);
+            rpass.set_vertex_buffer(0, self.overlay_glass_vbuf.slice(..));
+            rpass.draw(0..6, 0..frame_list.overlay_glass_panels.len() as u32);
+        }
+
+        if !frame_list.overlay_rects.is_empty() {
+            rpass.set_pipeline(&self.rect_pipeline);
+            rpass.set_bind_group(0, &self.globals_bg, &[]);
+            rpass.set_vertex_buffer(0, self.overlay_rect_vbuf.slice(..));
+            rpass.draw(0..6, 0..frame_list.overlay_rects.len() as u32);
+        }
+
+        if !frame_list.overlay_vector_icons.is_empty() {
+            rpass.set_pipeline(&self.vector_icon_pipeline);
+            rpass.set_bind_group(0, &self.globals_bg, &[]);
+            rpass.set_vertex_buffer(0, self.overlay_vector_vbuf.slice(..));
+            rpass.draw(0..6, 0..frame_list.overlay_vector_icons.len() as u32);
+        }
+
+        if !frame_list.overlay_texts.is_empty() {
+            self.overlay_text_renderer
+                .render(&self.text_atlas, &self.text_viewport, rpass)
+                .context("overlay glyphon render failed")?;
+        }
         Ok(())
     }
 }
@@ -1750,7 +1931,10 @@ fn create_scene_rt(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
     let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
@@ -1835,6 +2019,19 @@ fn make_blit_bg(
                 resource: wgpu::BindingResource::Sampler(sampler),
             },
         ],
+    })
+}
+
+fn make_blit_bg_levels(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    scene_view: &wgpu::TextureView,
+    blur_pyramid: &DualKawasePyramid,
+    sampler: &wgpu::Sampler,
+) -> [wgpu::BindGroup; 5] {
+    std::array::from_fn(|level| {
+        let blur_view = blur_pyramid.view_for_levels(level, scene_view);
+        make_blit_bg(device, layout, blur_view, sampler)
     })
 }
 

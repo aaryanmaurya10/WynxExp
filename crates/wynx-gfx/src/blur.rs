@@ -202,6 +202,27 @@ impl DualKawasePyramid {
         active_levels: usize,
         scene_view: &'a wgpu::TextureView,
     ) -> &'a wgpu::TextureView {
+        self.execute_split(
+            encoder,
+            queue,
+            blur_offset,
+            blur_offset,
+            active_levels,
+            scene_view,
+        )
+    }
+
+    /// Executes the downsample + upsample blur pyramid using `first_offset` for level 1 and
+    /// `rest_offset` for deeper frosted blur levels.
+    pub fn execute_split<'a>(
+        &'a self,
+        encoder: &mut wgpu::CommandEncoder,
+        queue: &wgpu::Queue,
+        first_offset: f32,
+        rest_offset: f32,
+        active_levels: usize,
+        scene_view: &'a wgpu::TextureView,
+    ) -> &'a wgpu::TextureView {
         let levels = active_levels.min(4);
         if levels == 0 || self.down_mips.len() < 4 || self.up_mips.len() < 3 {
             return scene_view;
@@ -219,12 +240,13 @@ impl DualKawasePyramid {
             } else {
                 self.down_mips[i - 1].height
             };
+            let level_offset = if i == 0 { first_offset } else { rest_offset };
             queue.write_buffer(
                 &mip.uniform_buf,
                 0,
                 bytemuck::bytes_of(&BlurUniform {
                     texel_size: [1.0 / src_w.max(1) as f32, 1.0 / src_h.max(1) as f32],
-                    offset: blur_offset,
+                    offset: level_offset,
                     _pad: 0.0,
                 }),
             );
@@ -246,7 +268,7 @@ impl DualKawasePyramid {
                 0,
                 bytemuck::bytes_of(&BlurUniform {
                     texel_size: [1.0 / sw.max(1) as f32, 1.0 / sh.max(1) as f32],
-                    offset: blur_offset,
+                    offset: rest_offset,
                     _pad: 0.0,
                 }),
             );

@@ -419,6 +419,223 @@ fn contains_ascii_ci(haystack: &str, needle_lower: &str) -> bool {
     haystack.to_lowercase().contains(needle_lower)
 }
 
+/// Performs an immediate bounded live filesystem search across `roots` so results appear in
+/// milliseconds even before background volume indexing finishes.
+pub fn quick_live_search(
+    query: &SearchQuery,
+    roots: &[std::path::PathBuf],
+    max_depth: usize,
+    max_entries: usize,
+    max_ms: u64,
+    should_abort: &(dyn Fn() -> bool + Send + Sync),
+) -> Vec<FileMatch> {
+    use jwalk::WalkDir;
+    use std::time::{Duration, UNIX_EPOCH};
+    use wynx_core::FileFlags;
+
+    if roots.is_empty() {
+        return Vec::new();
+    }
+
+    let start = Instant::now();
+    let deadline = Duration::from_millis(max_ms);
+    let pat = query.pattern.as_str();
+    let pat_lower = if query.case_sensitive {
+        pat.to_string()
+    } else {
+        pat.to_ascii_lowercase()
+    };
+    let pat_bytes = pat_lower.as_bytes();
+    let finder = if query.mode == SearchMode::Substring || query.mode == SearchMode::Auto {
+        if pat.is_empty() {
+            None
+        } else {
+            Some(memmem::Finder::new(pat_bytes))
+        }
+    } else {
+        None
+    };
+    let compiled_regex = if query.mode == SearchMode::Regex {
+        Regex::builder()
+            .syntax(regex_automata::util::syntax::Config::new().case_insensitive(!query.case_sensitive))
+            .build(pat)
+            .ok()
+    } else {
+        None
+    };
+    let fuzzy_pat = if query.mode == SearchMode::Fuzzy && !pat.is_empty() {
+        let cm = if query.case_sensitive {
+            CaseMatching::Respect
+        } else {
+            CaseMatching::Ignore
+        };
+        Some(Pattern::new(pat, cm, Normalization::Smart, AtomKind::Fuzzy))
+    } else {
+        None
+    };
+    let mut matcher = Matcher::new(NucleoConfig::DEFAULT.match_paths());
+    let mut utf32_buf: Vec<char> = Vec::with_capacity(128);
+    let path_needle = query.path_filter.as_deref();
+    let mut hits: Vec<FileMatch> = Vec::new();
+    let mut visited = 0usize;
+
+    for root in roots {
+        if !root.exists() || should_abort() || start.elapsed() > deadline {
+            break;
+        }
+        let walker = WalkDir::new(root)
+            .max_depth(max_depth)
+            .skip_hidden(!query.include_hidden)
+            .sort(false)
+            .process_read_dir(|_depth, _path, _state, children| {
+                children.retain(|res| {
+                    let Ok(child) = res else { return false };
+                    if child.file_type.is_dir() {
+                        let name = child.file_name.to_string_lossy();
+                        if name.eq_ignore_ascii_case("WinSxS")
+                            || name.eq_ignore_ascii_case("System Volume Information")
+                            || name.eq_ignore_ascii_case("$Recycle.Bin")
+                            || name.eq_ignore_ascii_case("$WINDOWS.~BT")
+                            || name.eq_ignore_ascii_case("SoftwareDistribution")
+                        {
+                            return false;
+                        }
+                    }
+                    true
+                });
+            });
+
+        for entry_res in walker {
+            if visited.is_multiple_of(256) && (should_abort() || start.elapsed() > deadline) {
+                break;
+            }
+            let Ok(entry) = entry_res else {
+                continue;
+            };
+            if entry.depth == 0 {
+                continue;
+            }
+            visited += 1;
+            if visited > max_entries {
+                break;
+            }
+
+            let is_dir = entry.file_type.is_dir();
+            match query.entry_type {
+                EntryTypeFilter::FilesOnly if is_dir => continue,
+                EntryTypeFilter::DirsOnly if !is_dir => continue,
+                _ => {}
+            }
+
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+
+            if !query.extensions.is_empty() {
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.to_ascii_lowercase())
+                    .unwrap_or_default();
+                if !query.extensions.iter().any(|wanted| wanted == &ext) {
+                    continue;
+                }
+            }
+
+            let score = match query.mode {
+                SearchMode::Regex => {
+                    let Some(re) = &compiled_regex else { continue };
+                    if !re.is_match(name.as_bytes()) {
+                        continue;
+                    }
+                    500u32.saturating_sub((name.len() as u32).min(400))
+                }
+                SearchMode::Fuzzy => {
+                    if let Some(fp) = &fuzzy_pat {
+                        utf32_buf.clear();
+                        let hay = Utf32Str::new(name, &mut utf32_buf);
+                        let Some(sc) = fp.score(hay, &mut matcher) else {
+                            continue;
+                        };
+                        sc
+                    } else {
+                        100
+                    }
+                }
+                SearchMode::Substring | SearchMode::Auto => {
+                    if pat.is_empty() {
+                        100
+                    } else {
+                        let Some(fnd) = &finder else { continue };
+                        let pos = if query.case_sensitive {
+                            let Some(p) = fnd.find(name.as_bytes()) else { continue };
+                            p
+                        } else if name.is_ascii() {
+                            let lower = name.to_ascii_lowercase();
+                            let Some(p) = fnd.find(lower.as_bytes()) else { continue };
+                            p
+                        } else {
+                            let lower = name.to_lowercase();
+                            let Some(p) = lower.find(&pat_lower) else { continue };
+                            p
+                        };
+                        score_substring_match(name.len(), pat_bytes.len(), pos)
+                    }
+                }
+            };
+
+            let full_path = path.to_string_lossy().into_owned();
+            if let Some(needle) = path_needle {
+                if !contains_ascii_ci(&full_path, needle) {
+                    continue;
+                }
+            }
+            let name_start = full_path
+                .rfind(['\\', '/'])
+                .map_or(0, |i| i + 1)
+                .min(full_path.len());
+
+            let (size, mtime_ms) = if let Ok(meta) = entry.metadata() {
+                let sz = if is_dir { 0 } else { meta.len() };
+                let mt = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_millis() as i64);
+                (sz, mt)
+            } else {
+                (0, 0)
+            };
+
+            let mut flag_bits = if is_dir { FileFlags::DIRECTORY } else { 0 };
+            if name.starts_with('.') {
+                flag_bits |= FileFlags::HIDDEN;
+            }
+
+            hits.push(FileMatch {
+                volume_id: 0,
+                full_path,
+                name_start: name_start as u32,
+                flags: FileFlags(flag_bits),
+                size,
+                modified_unix_ms: mtime_ms,
+                score,
+            });
+        }
+    }
+
+    hits.sort_unstable_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| a.name().len().cmp(&b.name().len()))
+    });
+    if hits.len() > query.limit {
+        hits.truncate(query.limit);
+    }
+    hits
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -483,5 +700,25 @@ mod tests {
         assert!(store.remove_by_frn(0, 99));
         let res_after = execute_search(&store, &q);
         assert!(res_after.matches.is_empty());
+    }
+
+    #[test]
+    fn quick_live_search_ranks_exact_and_prefix_top() {
+        let dir = std::env::temp_dir().join(format!("wynx_live_search_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("my_call_notes.txt"), b"a").unwrap();
+        std::fs::write(dir.join("call"), b"b").unwrap();
+        std::fs::write(dir.join("sub").join("callback.rs"), b"c").unwrap();
+        std::fs::write(dir.join("unrelated.txt"), b"d").unwrap();
+
+        let q = SearchQuery::parse("call");
+        let hits = quick_live_search(&q, &[dir.clone()], 3, 1000, 1000, &|| false);
+        assert_eq!(hits.len(), 3);
+        assert_eq!(hits[0].name(), "call");
+        assert_eq!(hits[1].name(), "callback.rs");
+        assert_eq!(hits[2].name(), "my_call_notes.txt");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

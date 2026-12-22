@@ -353,9 +353,13 @@ impl Default for IndexStore {
 
 impl IndexStore {
     pub fn new() -> Self {
+        Self::with_arena_capacity(16 * 1024 * 1024)
+    }
+
+    pub fn with_arena_capacity(cap: usize) -> Self {
         Self {
             volumes: Vec::new(),
-            name_arena: Vec::with_capacity(16 * 1024 * 1024),
+            name_arena: Vec::with_capacity(cap),
             frns: Vec::new(),
             parent_ids: Vec::new(),
             volume_ids: Vec::new(),
@@ -604,6 +608,76 @@ impl IndexStore {
             }
         }
         changed
+    }
+
+    /// Merges all volumes and alive nodes from a standalone `staging` store into `self`,
+    /// returning the mapped destination `VolumeId`s for each source volume.
+    pub fn merge_from(&mut self, staging: IndexStore) -> Vec<VolumeId> {
+        let mut vol_remap = Vec::with_capacity(staging.volumes.len());
+        let mut dst_roots = Vec::with_capacity(staging.volumes.len());
+        for v in &staging.volumes {
+            let dst_vid = self.register_volume(
+                v.info.root.clone(),
+                v.info.label.clone(),
+                v.info.kind,
+            );
+            let dst_root = self.volumes[dst_vid as usize].root_node;
+            self.volumes[dst_vid as usize].info.scan_ms = v.info.scan_ms;
+            self.volumes[dst_vid as usize].info.usn_active = v.info.usn_active;
+            self.volumes[dst_vid as usize].info.last_usn = v.info.last_usn;
+            vol_remap.push(dst_vid);
+            dst_roots.push(dst_root);
+        }
+
+        let mut node_remap = vec![NONE_NODE; staging.alive.len()];
+        for (svid, v) in staging.volumes.iter().enumerate() {
+            if let Some(slot) = node_remap.get_mut(v.root_node as usize) {
+                *slot = dst_roots[svid];
+            }
+        }
+
+        for old_id in 0..staging.alive.len() {
+            if staging.alive[old_id] == 0 {
+                continue;
+            }
+            let src_vid = staging.volume_ids[old_id] as usize;
+            let Some(&dst_vid) = vol_remap.get(src_vid) else {
+                continue;
+            };
+            let name = staging.name_str(old_id as NodeId);
+            let new_id = self.alloc_node(
+                dst_vid,
+                staging.frns[old_id],
+                NONE_NODE,
+                name,
+                staging.flags[old_id],
+                staging.sizes[old_id],
+                staging.mtimes_ms[old_id],
+            );
+            node_remap[old_id] = new_id;
+        }
+
+        for old_id in 0..staging.alive.len() {
+            if staging.alive[old_id] == 0 {
+                continue;
+            }
+            let new_id = node_remap[old_id];
+            if new_id == NONE_NODE {
+                continue;
+            }
+            let old_parent = staging.parent_ids[old_id];
+            let new_parent = if old_parent == NONE_NODE {
+                NONE_NODE
+            } else {
+                node_remap
+                    .get(old_parent as usize)
+                    .copied()
+                    .unwrap_or(NONE_NODE)
+            };
+            self.parent_ids[new_id as usize] = new_parent;
+        }
+
+        vol_remap
     }
 
     #[inline]

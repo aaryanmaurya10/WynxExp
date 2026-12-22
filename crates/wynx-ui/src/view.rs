@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
+use wynx_core::ViewMode;
 use wynx_fs::{ArchiveFormat, FsEngine, ListSort, OpSnapshot, OpState, is_archive_path};
 use wynx_gfx::{
     FrameDrawList, GfxRenderer, GlassPanelInstance, IconInstance, RectInstance, ShadowInstance,
@@ -154,8 +155,19 @@ pub fn build_frame(
     } else if state.is_options() {
         draw_settings_tab_view(state, &theme, &layout, &mut frame);
     } else {
-        draw_list_header(state, &theme, &layout, &mut frame);
-        draw_virtualized_rows(state, &theme, fs, gfx, &layout, &mut frame);
+        let vm = state.view_metrics(lb.x, lb.w);
+        if vm.show_column_header {
+            draw_list_header(state, &theme, &layout, &mut frame);
+            draw_virtualized_rows(state, &theme, fs, gfx, &layout, lb, &mut frame);
+        } else {
+            let full_body = RectPx {
+                x: lh.x,
+                y: lh.y + 8.0,
+                w: lh.w,
+                h: (lh.h + lb.h - 14.0).max(40.0),
+            };
+            draw_virtualized_rows(state, &theme, fs, gfx, &layout, full_body, &mut frame);
+        }
     }
 
     // --- FLOATING GLASS NAVIGATION & CAPSULE CHROME ---
@@ -176,6 +188,8 @@ pub fn build_frame(
     }
 
     let modal_blocking = state.palette_open
+        || state.finder_open
+        || state.view_menu_open
         || state.context_menu.is_some()
         || state.confirm_delete_paths.is_some()
         || state.compress_modal.is_some();
@@ -210,6 +224,10 @@ pub fn build_frame(
     // --- FOCUSED FLOATING LIQUID GLASS FOOTER CAPSULES ---
     draw_status_and_queue(state, &theme, active_op, &layout, &mut frame);
 
+    if state.view_menu_open || state.view_menu_anim > 0.01 {
+        draw_view_mode_menu(state, &theme, width, height, &mut frame);
+    }
+
     if state.palette_open {
         draw_command_palette(state, &theme, width, height, &mut frame);
     }
@@ -224,6 +242,10 @@ pub fn build_frame(
 
     if let Some(modal) = state.compress_modal.clone() {
         draw_compress_modal(state, &modal, &theme, width, height, &mut frame);
+    }
+
+    if state.finder_open || state.finder_anim > 0.008 {
+        draw_spotlight_finder(state, &theme, fs, gfx, width, height, &mut frame);
     }
 
     if state.drag_state.is_some() {
@@ -809,9 +831,9 @@ fn draw_toolbar(
     let cap_h = 38.0;
     let cap_r = 19.0;
 
-    // 1. Navigation Glass Capsule (< > ^)
+    // 1. Navigation Glass Capsule (< > ^ Refresh)
     let nav_x = tb.x;
-    let nav_w = 104.0;
+    let nav_w = 135.0;
     add_glass_surface(
         frame,
         RectPx {
@@ -838,6 +860,11 @@ fn draw_toolbar(
                 && !state.is_options()
                 && !state.is_recycle_bin()
                 && state.current_dir.parent().is_some(),
+        ),
+        (
+            VectorGlyph::Refresh,
+            HitAction::RefreshDir,
+            !state.is_home() && !state.is_options(),
         ),
     ]
     .into_iter()
@@ -989,8 +1016,8 @@ fn draw_toolbar(
     });
     state.hit_boxes.push(opt_hb);
 
-    // 4. Smoked Glass Search Capsule
-    let search_w = (tb.w * 0.17).clamp(150.0, 228.0);
+    // 4. Single Search Icon Capsule (opens centered blurred Finder)
+    let search_w = cap_h;
     let search_x = options_x - search_w - 8.0;
     add_glass_surface(
         frame,
@@ -1004,68 +1031,51 @@ fn draw_toolbar(
         theme,
         0.04,
     );
-    if state.search_focused {
-        frame.fg_rects.push(
-            RectInstance::new(search_x, row1_y, search_w, cap_h, cap_r, [0.0, 0.0, 0.0, 0.0])
-                .with_border(theme.accent, 1.2),
-        );
-    }
-    frame.fg_vector_icons.push(VectorIconInstance::new(
-        search_x + 14.0,
-        row1_y + 11.5,
-        15.0,
-        VectorGlyph::Search,
-        theme.icon_muted,
-    ));
-    let search_display = if state.search_text.is_empty() {
-        if state.search_focused {
-            "|".to_string()
-        } else {
-            "Search".to_string()
-        }
-    } else if state.search_focused {
-        format!("{}|", state.search_text)
-    } else {
-        state.search_text.clone()
-    };
-    frame.fg_texts.push(TextSpan {
-        text: search_display,
-        x: search_x + 35.0,
-        y: row1_y + 9.0,
-        max_w: search_w - 64.0,
-        max_h: 20.0,
-        font_size: 13.5,
-        line_height: 20.0,
-        color: if state.search_text.is_empty() && !state.search_focused {
-            theme.text_muted
-        } else {
-            theme.text_primary
-        },
-        bold: false,
-    });
-    state.hit_boxes.push(HitBox {
+    let search_hb = HitBox {
         x: search_x,
         y: row1_y,
-        w: search_w - 28.0,
+        w: search_w,
         h: cap_h,
         action: HitAction::FocusSearch,
-    });
-    if !state.search_text.is_empty() {
-        frame.fg_vector_icons.push(VectorIconInstance::new(
-            search_x + search_w - 26.0,
-            row1_y + 12.0,
-            14.0,
-            VectorGlyph::Close,
-            theme.icon_muted,
-        ));
-        state.hit_boxes.push(HitBox {
-            x: search_x + search_w - 30.0,
-            y: row1_y,
-            w: 30.0,
-            h: cap_h,
-            action: HitAction::ClearSearch,
-        });
+    };
+    let search_hov = search_hb.contains(state.mouse_pos.0, state.mouse_pos.1);
+    let search_lit = state.finder_open || state.search_active;
+    if search_lit || search_hov {
+        let ov = if search_lit {
+            theme.raised_bg
+        } else {
+            theme.control_hover
+        };
+        let mut r = RectInstance::new(search_x, row1_y, search_w, cap_h, cap_r, ov);
+        if search_lit {
+            r = r.with_glow_border(theme.accent, 1.2);
+        }
+        frame.fg_rects.push(r);
     }
+    frame.fg_vector_icons.push(VectorIconInstance::new(
+        search_x + (search_w - 16.0) * 0.5,
+        row1_y + (cap_h - 16.0) * 0.5,
+        16.0,
+        VectorGlyph::Search,
+        if search_lit {
+            theme.accent
+        } else if search_hov {
+            if theme.is_dark { [1.0, 1.0, 1.0, 1.0] } else { [0.06, 0.06, 0.08, 1.0] }
+        } else {
+            theme.icon_secondary
+        },
+    ));
+    if state.search_active {
+        frame.fg_rects.push(RectInstance::new(
+            search_x + search_w - 10.0,
+            row1_y + 6.0,
+            5.0,
+            5.0,
+            2.5,
+            theme.accent,
+        ));
+    }
+    state.hit_boxes.push(search_hb);
 
     // 5. Single Editable Address / Breadcrumb Glass Capsule
     let addr_x = nav_x + nav_w + 8.0;
@@ -1118,7 +1128,8 @@ fn draw_toolbar(
             .first()
             .is_some_and(|p| p.is_file() && is_archive_path(p));
 
-    let dock_items: [(VectorGlyph, &str, bool, bool, HitAction); 16] = [
+    let view_mode = state.config.features.view_mode;
+    let dock_items: [(VectorGlyph, &str, bool, bool, HitAction); 17] = [
         (VectorGlyph::Plus, "NEW", can_create, false, HitAction::NewFolder),
         (
             VectorGlyph::Cut,
@@ -1194,6 +1205,13 @@ fn draw_toolbar(
             false,
             HitAction::ContextAction(ContextMenuAction::Share),
         ),
+        (
+            view_mode_glyph(view_mode),
+            view_mode.short_label(),
+            true,
+            state.view_menu_open,
+            HitAction::ToggleViewMenu,
+        ),
         (VectorGlyph::Filter, filter_short, true, filter_active, HitAction::CycleFilter),
         (
             if state.config.features.show_hidden {
@@ -1212,7 +1230,7 @@ fn draw_toolbar(
     ];
 
     let count = dock_items.len() as f32;
-    let slot_w = ((tb.w - 36.0) / count).clamp(44.0, 68.0);
+    let slot_w = ((tb.w - 36.0) / count).clamp(40.0, 64.0);
     let dock_w = (slot_w * count + 32.0).min(tb.w);
     let dock_x = tb.x + (tb.w - dock_w) * 0.5;
 
@@ -1851,10 +1869,10 @@ fn draw_sidebar(
         };
         let drop_act = if wynx_core::is_recycle_bin_path(&path) {
             Some(DropAction::IntoTrash)
-        } else if !wynx_core::is_home_path(&path) {
-            Some(DropAction::IntoDir(path))
+        } else if wynx_core::is_home_path(&path) {
+            Some(DropAction::PinToQuickAccess)
         } else {
-            None
+            Some(DropAction::IntoDir(path))
         };
         draw_sidebar_row(
             state,
@@ -1886,36 +1904,25 @@ fn draw_sidebar(
         sy += 12.0;
         let qa_top = sy;
         let qa_row_count = pinned_folders.len().max(1);
-        let qa_est_h = (24.0 + qa_row_count as f32 * 34.0).min((max_y - qa_top).max(28.0));
+        let qa_est_h = (28.0 + qa_row_count as f32 * 35.0).min((max_y - qa_top).max(36.0));
 
         let qa_zone_hov = state.drag_state.is_some()
-            && state.mouse_pos.0 >= sx
-            && state.mouse_pos.0 <= sx + sw
-            && state.mouse_pos.1 >= qa_top
-            && state.mouse_pos.1 <= qa_top + qa_est_h;
-
-        if state.drag_state.is_some() {
-            state.drop_targets.push(DropTargetHitBox {
-                x: sx,
-                y: qa_top,
-                w: sw,
-                h: qa_est_h,
-                label: "Quick Access".into(),
-                action: DropAction::PinToQuickAccess,
-            });
-        }
+            && state.mouse_pos.0 >= sx - 4.0
+            && state.mouse_pos.0 <= sx + sw + 4.0
+            && state.mouse_pos.1 >= qa_top - 4.0
+            && state.mouse_pos.1 <= qa_top + qa_est_h + 4.0;
 
         if qa_zone_hov {
             frame.fg_rects.push(
                 RectInstance::new(
-                    sx - 2.0,
-                    qa_top - 2.0,
-                    sw + 4.0,
-                    22.0,
-                    7.0,
-                    [theme.accent[0], theme.accent[1], theme.accent[2], 0.16],
+                    sx - 4.0,
+                    qa_top - 4.0,
+                    sw + 8.0,
+                    qa_est_h + 6.0,
+                    10.0,
+                    [theme.accent[0], theme.accent[1], theme.accent[2], 0.14],
                 )
-                .with_border(theme.accent, 1.0),
+                .with_border(theme.accent, 1.3),
             );
         }
 
@@ -1931,7 +1938,11 @@ fn draw_sidebar(
             },
         ));
         frame.fg_texts.push(TextSpan {
-            text: "Quick Access".into(),
+            text: if qa_zone_hov {
+                "Quick Access · Drop to pin".into()
+            } else {
+                "Quick Access".into()
+            },
             x: sx + 22.0,
             y: sy,
             max_w: (sw - 24.0).max(40.0),
@@ -1939,7 +1950,12 @@ fn draw_sidebar(
             font_size: 12.5,
             line_height: 16.0,
             color: if qa_zone_hov {
-                theme.text_primary
+                [
+                    (theme.accent[0] * 255.0).round() as u8,
+                    (theme.accent[1] * 255.0).round() as u8,
+                    (theme.accent[2] * 255.0).round() as u8,
+                    255,
+                ]
             } else {
                 theme.text_secondary
             },
@@ -1980,11 +1996,24 @@ fn draw_sidebar(
                     label,
                     qa_glyph,
                     is_current,
-                    HitAction::NavigatePath(p.clone()),
-                    Some(DropAction::IntoDir(p)),
+                    HitAction::NavigatePath(p),
+                    None,
                 );
                 sy += 35.0;
             }
+        }
+
+        // Push Quick Access drop hitbox after its pinned rows so dropping anywhere inside Quick Access pins reliably.
+        if state.drag_state.is_some() {
+            let actual_h = (sy - qa_top + 6.0).max(qa_est_h);
+            state.drop_targets.push(DropTargetHitBox {
+                x: sx - 4.0,
+                y: qa_top - 4.0,
+                w: sw + 8.0,
+                h: actual_h,
+                label: "Quick Access".into(),
+                action: DropAction::PinToQuickAccess,
+            });
         }
     }
 
@@ -2718,9 +2747,10 @@ fn draw_virtualized_rows(
     fs: &FsEngine,
     gfx: &mut GfxRenderer,
     layout: &UiLayoutRects,
+    body: RectPx,
     frame: &mut FrameDrawList,
 ) {
-    let body = layout.list_body;
+    state.last_list_w = body.w;
     let total = state.entries.len();
     if total == 0 {
         let msg = if state.is_loading_dir {
@@ -2744,49 +2774,79 @@ fn draw_virtualized_rows(
         return;
     }
 
-    let rh = state.row_height;
-    let icon_sz = state.config.appearance.icon_size.clamp(14.0, 72.0);
-    let zoom = (icon_sz / 20.0).clamp(0.75, 2.20);
-    let row_font_sz = (14.0 * (0.78 + 0.22 * zoom)).clamp(12.0, 20.0);
-    let row_line_h = (row_font_sz + 5.0).round();
-    let meta_font_sz = (13.0 * (0.82 + 0.18 * zoom)).clamp(11.5, 17.5);
-    let icon_req_px = if icon_sz > 42.0 { 96 } else { 64 };
-    let text_x = body.x + 26.0 + icon_sz;
-    let text_y_off = (rh - row_line_h) * 0.5;
-    let start_idx = (state.scroll_y / rh).floor().max(0.0) as usize;
-    let extra_bottom_h = body.h + 76.0;
-    let visible_count = (extra_bottom_h / rh).ceil() as usize + 2;
-    let end_idx = (start_idx + visible_count).min(total);
-    let name_col_w = (body.w - 308.0).max(160.0);
+    let mode = state.config.features.view_mode;
+    let m = state.view_metrics(body.x, body.w);
+    let cols = m.cols.max(1);
+    let pitch_y = m.cell_h + m.gap_y;
+    let total_rows = total.div_ceil(cols);
+    let start_row = (state.scroll_y / pitch_y).floor().max(0.0) as usize;
+    let visible_rows = ((body.h + 76.0) / pitch_y).ceil() as usize + 2;
+    let end_row = (start_row + visible_rows).min(total_rows);
+    let start_idx = (start_row * cols).min(total);
+    let end_idx = (end_row * cols).min(total);
 
-    let prefetch_end = (end_idx + 12).min(total);
+    let zoom = (m.icon_sz / 20.0).clamp(0.75, 2.50);
+    let icon_req_px = if m.icon_sz > 64.0 {
+        128
+    } else if m.icon_sz > 38.0 {
+        96
+    } else {
+        64
+    };
+    let row_font_sz = if mode == ViewMode::Details {
+        (14.0 * (0.78 + 0.22 * zoom)).clamp(12.0, 20.0)
+    } else {
+        13.0
+    };
+    let row_line_h = (row_font_sz + 5.0).round();
+    let meta_font_sz = (12.5 * (0.82 + 0.18 * (state.config.appearance.icon_size / 20.0)))
+        .clamp(11.0, 16.5);
+
+    let prefetch_end = (end_idx + cols * 4).min(total);
     for idx in end_idx..prefetch_end {
         let _ = fs.thumbnail_or_request(&state.entries[idx].full_path, icon_req_px);
     }
 
     let modal_blocks_rows = state.palette_open
+        || state.finder_open
+        || state.view_menu_open
         || state.context_menu.is_some()
         || state.confirm_delete_paths.is_some()
         || state.compress_modal.is_some();
+    let name_col_w = (body.w - 308.0).max(160.0);
 
     for idx in start_idx..end_idx {
-        let row_y = body.y + (idx as f32 * rh) - state.scroll_y;
-        if row_y + rh < body.y - 4.0 {
+        let row_i = idx / cols;
+        let col_i = idx % cols;
+        let cell_x = m.start_x + col_i as f32 * (m.cell_w + m.gap_x);
+        let cell_y = body.y + (row_i as f32 * pitch_y) - state.scroll_y;
+        if cell_y + m.cell_h < body.y - 4.0 {
             continue;
         }
 
         let entry = &state.entries[idx];
         let is_selected = state.selected.contains(&idx);
-        let row_hb = HitBox {
-            x: body.x,
-            y: row_y + 2.0,
-            w: (body.w - 12.0).max(40.0),
-            h: rh - 4.0,
-            action: HitAction::FileRow(idx),
+        let cell_hb = if mode == ViewMode::Details {
+            HitBox {
+                x: body.x,
+                y: cell_y + 2.0,
+                w: (body.w - 12.0).max(40.0),
+                h: m.cell_h - 4.0,
+                action: HitAction::FileRow(idx),
+            }
+        } else {
+            HitBox {
+                x: cell_x,
+                y: cell_y,
+                w: m.cell_w,
+                h: m.cell_h,
+                action: HitAction::FileRow(idx),
+            }
         };
+
         let is_hovered = !modal_blocks_rows
             && !layout.status_pill.contains(state.mouse_pos.0, state.mouse_pos.1)
-            && row_hb.contains(state.mouse_pos.0, state.mouse_pos.1);
+            && cell_hb.contains(state.mouse_pos.0, state.mouse_pos.1);
         if is_hovered {
             state.hovered_idx = Some(idx);
         }
@@ -2798,42 +2858,74 @@ fn draw_virtualized_rows(
         let can_drop_into_row =
             entry.flags.is_dir() && !is_drag_source && !state.is_recycle_bin();
         let drop_hovered = state.drag_state.is_some() && can_drop_into_row && is_hovered;
-        if state.drag_state.is_some() && can_drop_into_row && row_y + rh > body.y && row_y < layout.status_pill.y {
+        if state.drag_state.is_some()
+            && can_drop_into_row
+            && cell_y + m.cell_h > body.y
+            && cell_y < layout.status_pill.y
+        {
             state.drop_targets.push(DropTargetHitBox {
-                x: row_hb.x,
-                y: row_hb.y,
-                w: row_hb.w,
-                h: row_hb.h,
+                x: cell_hb.x,
+                y: cell_hb.y,
+                w: cell_hb.w,
+                h: cell_hb.h,
                 label: entry.name.clone(),
                 action: DropAction::IntoDir(entry.full_path.clone()),
             });
         }
 
+        let corner_r = match mode {
+            ViewMode::ExtraLargeIcons | ViewMode::LargeIcons | ViewMode::Tiles | ViewMode::Content => 12.0,
+            _ => 8.0,
+        };
         if drop_hovered {
             let col = [theme.accent[0], theme.accent[1], theme.accent[2], 0.22];
             frame.scene_rects.push(
-                RectInstance::new(row_hb.x, row_hb.y, row_hb.w, row_hb.h, 8.0, col)
+                RectInstance::new(cell_hb.x, cell_hb.y, cell_hb.w, cell_hb.h, corner_r, col)
                     .with_border(theme.accent, 1.4),
             );
         } else if is_selected {
             let sel_col = if is_drag_source {
-                [theme.row_selected[0], theme.row_selected[1], theme.row_selected[2], theme.row_selected[3] * 0.55]
+                [
+                    theme.row_selected[0],
+                    theme.row_selected[1],
+                    theme.row_selected[2],
+                    theme.row_selected[3] * 0.55,
+                ]
             } else {
                 theme.row_selected
             };
             frame.scene_rects.push(
-                RectInstance::new(row_hb.x, row_hb.y, row_hb.w, row_hb.h, 8.0, sel_col)
+                RectInstance::new(cell_hb.x, cell_hb.y, cell_hb.w, cell_hb.h, corner_r, sel_col)
                     .with_glow_border(theme.row_selected_border, 1.2),
             );
         } else if is_hovered {
             frame.scene_rects.push(RectInstance::new(
-                row_hb.x,
-                row_hb.y,
-                row_hb.w,
-                row_hb.h,
-                8.0,
+                cell_hb.x,
+                cell_hb.y,
+                cell_hb.w,
+                cell_hb.h,
+                corner_r,
                 theme.row_hover,
             ));
+        } else if matches!(mode, ViewMode::Tiles | ViewMode::Content) {
+            let subtle = [
+                theme.control_bg[0],
+                theme.control_bg[1],
+                theme.control_bg[2],
+                theme.control_bg[3] * 0.52,
+            ];
+            frame.scene_rects.push(
+                RectInstance::new(cell_hb.x, cell_hb.y, cell_hb.w, cell_hb.h, corner_r, subtle)
+                    .with_border(
+                        [
+                            theme.control_border[0],
+                            theme.control_border[1],
+                            theme.control_border[2],
+                            theme.control_border[3] * 0.55,
+                        ],
+                        0.8,
+                    ),
+            );
         }
 
         let uv_opt = gfx.icon_atlas.get_uv(&entry.full_path).or_else(|| {
@@ -2848,32 +2940,36 @@ fn draw_virtualized_rows(
                     )
                 })
         });
-
-        let icon_x = body.x + 12.0;
-        let icon_y = row_y + (rh - icon_sz) * 0.5;
         let icon_alpha = if entry.flags.is_hidden() { 0.68 } else { 1.0 };
-        if let Some(uv) = uv_opt {
-            frame.scene_icons.push(IconInstance {
-                rect: [icon_x, icon_y, icon_sz, icon_sz],
-                uv_rect: uv,
-                tint: [1.0, 1.0, 1.0, icon_alpha],
-            });
-        } else {
-            let col = if entry.flags.is_dir() {
-                [theme.accent[0], theme.accent[1], theme.accent[2], icon_alpha]
+        let draw_item_icon = |frame: &mut FrameDrawList, ix: f32, iy: f32, sz: f32| {
+            if let Some(uv) = uv_opt {
+                frame.scene_icons.push(IconInstance {
+                    rect: [ix, iy, sz, sz],
+                    uv_rect: uv,
+                    tint: [1.0, 1.0, 1.0, icon_alpha],
+                });
             } else {
-                [theme.icon_muted[0], theme.icon_muted[1], theme.icon_muted[2], 0.7 * icon_alpha]
-            };
-            let box_sz = (icon_sz - 4.0).max(12.0);
-            frame.scene_rects.push(RectInstance::new(
-                icon_x + 2.0,
-                icon_y + 2.0,
-                box_sz,
-                box_sz,
-                4.0,
-                col,
-            ));
-        }
+                let col = if entry.flags.is_dir() {
+                    [theme.accent[0], theme.accent[1], theme.accent[2], icon_alpha]
+                } else {
+                    [
+                        theme.icon_muted[0],
+                        theme.icon_muted[1],
+                        theme.icon_muted[2],
+                        0.7 * icon_alpha,
+                    ]
+                };
+                let box_sz = (sz - 4.0).max(12.0);
+                frame.scene_rects.push(RectInstance::new(
+                    ix + 2.0,
+                    iy + 2.0,
+                    box_sz,
+                    box_sz,
+                    6.0,
+                    col,
+                ));
+            }
+        };
 
         let display_name = if let Some((r_idx, ref buf)) = state.rename_active {
             if r_idx == idx {
@@ -2881,12 +2977,16 @@ fn draw_virtualized_rows(
             } else {
                 entry.name.clone()
             }
-        } else if state.search_active {
+        } else if state.search_active && matches!(mode, ViewMode::Details | ViewMode::Content) {
             entry.full_path.display().to_string()
-        } else if !state.config.features.show_extensions && !entry.flags.is_dir() && !entry.ext.is_empty() {
+        } else if !state.config.features.show_extensions
+            && !entry.flags.is_dir()
+            && !entry.ext.is_empty()
+        {
             let dot_ext_len = entry.ext.len() + 1;
             if entry.name.len() > dot_ext_len
-                && entry.name[entry.name.len() - dot_ext_len..].eq_ignore_ascii_case(&format!(".{}", entry.ext))
+                && entry.name[entry.name.len() - dot_ext_len..]
+                    .eq_ignore_ascii_case(&format!(".{}", entry.ext))
             {
                 entry.name[..entry.name.len() - dot_ext_len].to_string()
             } else {
@@ -2910,54 +3010,198 @@ fn draw_virtualized_rows(
         } else {
             theme.text_primary
         };
-
-        frame.scene_texts.push(TextSpan {
-            text: display_name,
-            x: text_x,
-            y: row_y + text_y_off,
-            max_w: (body.x + name_col_w - text_x - 12.0).max(80.0),
-            max_h: rh - 4.0,
-            font_size: row_font_sz,
-            line_height: row_line_h,
-            color: name_color,
-            bold: entry.flags.is_dir(),
-        });
-
+        let kind_label = if entry.flags.is_dir() {
+            "Folder".to_string()
+        } else if entry.ext.is_empty() {
+            "File".to_string()
+        } else {
+            format!("{} file", entry.ext.to_ascii_uppercase())
+        };
         let size_str = if entry.flags.is_dir() {
             "--".to_string()
         } else {
             format_bytes(entry.size)
         };
-        frame.scene_texts.push(TextSpan {
-            text: size_str,
-            x: body.x + name_col_w,
-            y: row_y + text_y_off + 1.0,
-            max_w: 100.0,
-            max_h: rh - 4.0,
-            font_size: meta_font_sz,
-            line_height: row_line_h,
-            color: theme.text_secondary,
-            bold: false,
-        });
 
-        frame.scene_texts.push(TextSpan {
-            text: format_unix_ms(entry.modified_unix_ms),
-            x: body.x + name_col_w + 112.0,
-            y: row_y + text_y_off + 1.0,
-            max_w: 172.0,
-            max_h: rh - 4.0,
-            font_size: meta_font_sz,
-            line_height: row_line_h,
-            color: theme.text_muted,
-            bold: false,
-        });
+        match mode {
+            ViewMode::Details => {
+                let text_x = body.x + 26.0 + m.icon_sz;
+                let text_y_off = (m.cell_h - row_line_h) * 0.5;
+                draw_item_icon(frame, body.x + 12.0, cell_y + (m.cell_h - m.icon_sz) * 0.5, m.icon_sz);
+                frame.scene_texts.push(TextSpan {
+                    text: display_name,
+                    x: text_x,
+                    y: cell_y + text_y_off,
+                    max_w: (body.x + name_col_w - text_x - 12.0).max(80.0),
+                    max_h: m.cell_h - 4.0,
+                    font_size: row_font_sz,
+                    line_height: row_line_h,
+                    color: name_color,
+                    bold: entry.flags.is_dir(),
+                });
+                frame.scene_texts.push(TextSpan {
+                    text: size_str,
+                    x: body.x + name_col_w,
+                    y: cell_y + text_y_off + 1.0,
+                    max_w: 100.0,
+                    max_h: m.cell_h - 4.0,
+                    font_size: meta_font_sz,
+                    line_height: row_line_h,
+                    color: theme.text_secondary,
+                    bold: false,
+                });
+                frame.scene_texts.push(TextSpan {
+                    text: format_unix_ms(entry.modified_unix_ms),
+                    x: body.x + name_col_w + 112.0,
+                    y: cell_y + text_y_off + 1.0,
+                    max_w: 172.0,
+                    max_h: m.cell_h - 4.0,
+                    font_size: meta_font_sz,
+                    line_height: row_line_h,
+                    color: theme.text_muted,
+                    bold: false,
+                });
+            }
+            ViewMode::ExtraLargeIcons | ViewMode::LargeIcons | ViewMode::MediumIcons => {
+                let ix = cell_hb.x + (cell_hb.w - m.icon_sz) * 0.5;
+                let iy = cell_hb.y + 8.0;
+                draw_item_icon(frame, ix, iy, m.icon_sz);
+                let lbl_fs = if mode == ViewMode::MediumIcons { 11.5 } else { 12.5 };
+                let max_lbl_w = (cell_hb.w - 10.0).max(36.0);
+                let approx_w = display_name.chars().count() as f32 * (lbl_fs * 0.52);
+                let tx = if approx_w < max_lbl_w {
+                    cell_hb.x + (cell_hb.w - approx_w) * 0.5
+                } else {
+                    cell_hb.x + 5.0
+                };
+                frame.scene_texts.push(TextSpan {
+                    text: display_name,
+                    x: tx,
+                    y: iy + m.icon_sz + 5.0,
+                    max_w: max_lbl_w,
+                    max_h: 32.0,
+                    font_size: lbl_fs,
+                    line_height: 15.0,
+                    color: name_color,
+                    bold: entry.flags.is_dir(),
+                });
+            }
+            ViewMode::SmallIcons | ViewMode::List => {
+                let ix = cell_hb.x + 8.0;
+                let iy = cell_hb.y + (cell_hb.h - m.icon_sz) * 0.5;
+                draw_item_icon(frame, ix, iy, m.icon_sz);
+                let tx = ix + m.icon_sz + 8.0;
+                frame.scene_texts.push(TextSpan {
+                    text: display_name,
+                    x: tx,
+                    y: cell_hb.y + (cell_hb.h - 18.0) * 0.5,
+                    max_w: (cell_hb.x + cell_hb.w - tx - 8.0).max(40.0),
+                    max_h: 20.0,
+                    font_size: 13.0,
+                    line_height: 18.0,
+                    color: name_color,
+                    bold: entry.flags.is_dir(),
+                });
+            }
+            ViewMode::Tiles => {
+                let ix = cell_hb.x + 12.0;
+                let iy = cell_hb.y + (cell_hb.h - m.icon_sz) * 0.5;
+                draw_item_icon(frame, ix, iy, m.icon_sz);
+                let tx = ix + m.icon_sz + 12.0;
+                let tw = (cell_hb.x + cell_hb.w - tx - 10.0).max(40.0);
+                frame.scene_texts.push(TextSpan {
+                    text: display_name,
+                    x: tx,
+                    y: cell_hb.y + 9.0,
+                    max_w: tw,
+                    max_h: 20.0,
+                    font_size: 13.5,
+                    line_height: 18.0,
+                    color: name_color,
+                    bold: entry.flags.is_dir(),
+                });
+                let sub = if entry.flags.is_dir() {
+                    kind_label
+                } else {
+                    format!("{kind_label} · {size_str}")
+                };
+                frame.scene_texts.push(TextSpan {
+                    text: sub,
+                    x: tx,
+                    y: cell_hb.y + 30.0,
+                    max_w: tw,
+                    max_h: 18.0,
+                    font_size: 11.5,
+                    line_height: 16.0,
+                    color: theme.text_muted,
+                    bold: false,
+                });
+            }
+            ViewMode::Content => {
+                let ix = cell_hb.x + 14.0;
+                let iy = cell_hb.y + (cell_hb.h - m.icon_sz) * 0.5;
+                draw_item_icon(frame, ix, iy, m.icon_sz);
+                let tx = ix + m.icon_sz + 14.0;
+                let right_meta_w = 188.0_f32.min(cell_hb.w * 0.36);
+                let name_w = (cell_hb.x + cell_hb.w - right_meta_w - tx - 16.0).max(80.0);
+                frame.scene_texts.push(TextSpan {
+                    text: display_name,
+                    x: tx,
+                    y: cell_hb.y + 8.0,
+                    max_w: name_w,
+                    max_h: 20.0,
+                    font_size: 13.5,
+                    line_height: 18.0,
+                    color: name_color,
+                    bold: entry.flags.is_dir(),
+                });
+                frame.scene_texts.push(TextSpan {
+                    text: format!("Type: {kind_label}"),
+                    x: tx,
+                    y: cell_hb.y + 29.0,
+                    max_w: name_w,
+                    max_h: 18.0,
+                    font_size: 11.5,
+                    line_height: 16.0,
+                    color: theme.text_muted,
+                    bold: false,
+                });
+                let rx = cell_hb.x + cell_hb.w - right_meta_w - 12.0;
+                frame.scene_texts.push(TextSpan {
+                    text: format!("Modified: {}", format_unix_ms(entry.modified_unix_ms)),
+                    x: rx,
+                    y: cell_hb.y + 9.0,
+                    max_w: right_meta_w,
+                    max_h: 18.0,
+                    font_size: 11.5,
+                    line_height: 16.0,
+                    color: theme.text_secondary,
+                    bold: false,
+                });
+                frame.scene_texts.push(TextSpan {
+                    text: if entry.flags.is_dir() {
+                        "Directory".into()
+                    } else {
+                        format!("Size: {size_str}")
+                    },
+                    x: rx,
+                    y: cell_hb.y + 29.0,
+                    max_w: right_meta_w,
+                    max_h: 18.0,
+                    font_size: 11.5,
+                    line_height: 16.0,
+                    color: theme.text_muted,
+                    bold: false,
+                });
+            }
+        }
 
-        if !modal_blocks_rows && row_y < layout.status_pill.y {
-            state.hit_boxes.push(row_hb);
+        if !modal_blocks_rows && cell_y < layout.status_pill.y {
+            state.hit_boxes.push(cell_hb);
         }
     }
 
-    let total_h = total as f32 * rh;
+    let total_h = total_rows as f32 * pitch_y;
     if body.h > 4.0 && total_h > body.h {
         let track_x = body.x + body.w - 6.0;
         let min_thumb = 24.0_f32.min(body.h);
@@ -3590,6 +3834,486 @@ fn draw_context_menu(
             state.hit_boxes.push(hb);
         }
         iy += item_h;
+    }
+}
+
+fn view_mode_glyph(mode: ViewMode) -> VectorGlyph {
+    match mode {
+        ViewMode::ExtraLargeIcons => VectorGlyph::ViewExtraLarge,
+        ViewMode::LargeIcons => VectorGlyph::ViewLarge,
+        ViewMode::MediumIcons => VectorGlyph::ViewMedium,
+        ViewMode::SmallIcons => VectorGlyph::ViewSmall,
+        ViewMode::List => VectorGlyph::ViewList,
+        ViewMode::Details => VectorGlyph::ViewDetails,
+        ViewMode::Tiles => VectorGlyph::ViewTiles,
+        ViewMode::Content => VectorGlyph::ViewContent,
+    }
+}
+
+fn draw_view_mode_menu(
+    state: &mut ExplorerState,
+    theme: &ResolvedTheme,
+    width: f32,
+    height: f32,
+    frame: &mut FrameDrawList,
+) {
+    let raw = state.view_menu_anim.clamp(0.02, 1.0);
+    let anim = 1.0 - (1.0 - raw).powi(3);
+    let mw = 232.0_f32;
+    let item_h = 33.0_f32;
+    let mh = 16.0 + ViewMode::ALL.len() as f32 * item_h;
+    let (ax, ay) = state.view_menu_anchor.unwrap_or((width * 0.5, 148.0));
+    let mx = (ax - mw * 0.5).clamp(12.0, (width - mw - 12.0).max(12.0));
+    let my = ay.clamp(12.0, (height - mh - 12.0).max(12.0)) + (1.0 - anim) * 8.0;
+
+    add_modal_overlay_surface(
+        state,
+        frame,
+        RectPx {
+            x: mx,
+            y: my,
+            w: mw,
+            h: mh,
+        },
+        16.0,
+        theme,
+        anim,
+        width,
+        height,
+        false,
+    );
+
+    let active_mode = state.config.features.view_mode;
+    let mut iy = my + 8.0;
+    for mode in ViewMode::ALL {
+        let is_cur = mode == active_mode;
+        let hb = HitBox {
+            x: mx + 8.0,
+            y: iy,
+            w: mw - 16.0,
+            h: item_h,
+            action: HitAction::Setting(SettingAction::SetViewMode(mode)),
+        };
+        let hovered = state.view_menu_open && hb.contains(state.mouse_pos.0, state.mouse_pos.1);
+        if is_cur || hovered {
+            let fill = if is_cur {
+                [theme.accent[0], theme.accent[1], theme.accent[2], 0.20 * anim]
+            } else {
+                [theme.raised_bg[0], theme.raised_bg[1], theme.raised_bg[2], theme.raised_bg[3] * anim]
+            };
+            let mut r = RectInstance::new(hb.x, hb.y, hb.w, hb.h, 8.0, fill);
+            if is_cur {
+                r = r.with_glow_border(theme.accent, 1.0);
+            }
+            frame.overlay_rects.push(r);
+        }
+
+        if is_cur {
+            frame.overlay_rects.push(RectInstance::new(
+                mx + 15.0,
+                iy + 14.0,
+                5.0,
+                5.0,
+                2.5,
+                theme.accent,
+            ));
+        }
+
+        frame.overlay_vector_icons.push(VectorIconInstance::new(
+            mx + 28.0,
+            iy + 8.5,
+            16.0,
+            view_mode_glyph(mode),
+            if is_cur {
+                theme.accent
+            } else if hovered {
+                if theme.is_dark { [1.0, 1.0, 1.0, 1.0] } else { [0.06, 0.06, 0.08, 1.0] }
+            } else {
+                theme.icon_secondary
+            },
+        ));
+
+        let mut tc = if is_cur || hovered {
+            theme.text_primary
+        } else {
+            theme.text_secondary
+        };
+        tc[3] = ((tc[3] as f32) * anim).round() as u8;
+        frame.overlay_texts.push(TextSpan {
+            text: mode.label().into(),
+            x: mx + 52.0,
+            y: iy + 7.5,
+            max_w: mw - 66.0,
+            max_h: 20.0,
+            font_size: 13.0,
+            line_height: 18.0,
+            color: tc,
+            bold: is_cur,
+        });
+
+        if state.view_menu_open {
+            state.hit_boxes.push(hb);
+        }
+        iy += item_h;
+    }
+}
+
+fn draw_spotlight_finder(
+    state: &mut ExplorerState,
+    theme: &ResolvedTheme,
+    fs: &FsEngine,
+    gfx: &mut GfxRenderer,
+    width: f32,
+    height: f32,
+    frame: &mut FrameDrawList,
+) {
+    state.sync_search_cursor_bounds();
+    let t = state.finder_anim.clamp(0.0, 1.0);
+    let eased = 1.0 - (1.0 - t).powi(3);
+    frame.overlay_blur_strength = eased;
+
+    // Very subtle full-window veil + click-anywhere-outside to dismiss cleanly.
+    let scrim = if theme.is_dark {
+        [0.02, 0.03, 0.05, 0.12 * eased]
+    } else {
+        [0.94, 0.96, 1.0, 0.10 * eased]
+    };
+    if state.finder_open {
+        state.hit_boxes.push(HitBox {
+            x: 0.0,
+            y: 0.0,
+            w: width,
+            h: height,
+            action: HitAction::CloseFinder,
+        });
+    }
+
+    let has_query = !state.search_text.trim().is_empty();
+    let max_preview = if has_query && state.search_active {
+        state.entries.len().min(7)
+    } else {
+        0
+    };
+    let card_w = 760.0_f32.min((width - 48.0).max(360.0)) * (0.96 + 0.04 * eased);
+    let input_h = 56.0_f32;
+    let header_h = 84.0_f32;
+    let body_h = if has_query {
+        if max_preview == 0 {
+            54.0
+        } else {
+            36.0 + max_preview as f32 * 48.0
+        }
+    } else {
+        0.0
+    };
+    let card_h = (header_h + body_h).min((height - 64.0).max(header_h));
+    let cx = (width - card_w) * 0.5;
+    let cy = ((height - card_h) * 0.5).max(24.0) + (1.0 - eased) * 14.0;
+
+    // Finder backdrop card hitbox absorbs clicks inside Finder so only outside clicks close it.
+    if state.finder_open {
+        state.hit_boxes.push(HitBox {
+            x: cx,
+            y: cy,
+            w: card_w,
+            h: card_h,
+            action: HitAction::Noop,
+        });
+    }
+
+    // Subtle atmospheric veil around the Finder without blurring away background clarity.
+    frame.shadows.push(ShadowInstance::new(
+        cx,
+        cy,
+        card_w,
+        card_h,
+        22.0,
+        26.0,
+        8.0,
+        theme.shadow_alpha * 1.15 * eased,
+    ));
+
+    // Clean frosted glassmorphism for the Finder card (refract_px = 0.0, ca_px = 0.0 -> zero distortion/displacement).
+    let glass_tint = if theme.is_dark {
+        [
+            theme.glass_tint[0],
+            theme.glass_tint[1],
+            theme.glass_tint[2],
+            (theme.glass_tint[3].max(0.46) + 0.12).clamp(0.48, 0.78) * eased,
+        ]
+    } else {
+        [0.97, 0.98, 1.0, 0.72 * eased]
+    };
+    let mut finder_glass = GlassPanelInstance::new(cx, cy, card_w, card_h, 22.0, glass_tint);
+    finder_glass.params = [22.0, 2.0, 0.0, 0.90];
+    finder_glass.optics = [0.0, theme.specular.clamp(0.12, 0.26), 1.04, 0.008];
+    frame.overlay_glass_panels.push(finder_glass);
+
+    // Subtle crisp 1px outer frosted hairline + faint screen veil.
+    frame
+        .overlay_rects
+        .push(RectInstance::new(0.0, 0.0, width, height, 0.0, scrim));
+    frame.overlay_rects.push(
+        RectInstance::new(cx, cy, card_w, card_h, 22.0, [0.0, 0.0, 0.0, 0.0])
+            .with_border(theme.control_border, 1.0 * eased),
+    );
+
+    // Search input row
+    let ix = cx + 16.0;
+    let iy = cy + 14.0;
+    let input_w = card_w - 32.0;
+    frame.overlay_rects.push(
+        RectInstance::new(
+            ix,
+            iy,
+            input_w,
+            input_h,
+            15.0,
+            if theme.is_dark {
+                [
+                    theme.control_bg[0],
+                    theme.control_bg[1],
+                    theme.control_bg[2],
+                    (theme.control_bg[3] * 0.78) * eased,
+                ]
+            } else {
+                [1.0, 1.0, 1.0, 0.65 * eased]
+            },
+        )
+        .with_border(theme.control_border, 1.0 * eased),
+    );
+    frame.overlay_vector_icons.push(VectorIconInstance::new(
+        ix + 15.0,
+        iy + 17.5,
+        21.0,
+        VectorGlyph::Search,
+        [theme.accent[0], theme.accent[1], theme.accent[2], eased],
+    ));
+
+    let text_x = ix + 48.0;
+    let text_y = iy + 17.0;
+    let font_sz = 16.5_f32;
+    let line_h = 22.0_f32;
+    let right_btn_reserve = if has_query { 76.0 } else { 48.0 };
+    let text_max_w = (input_w - 56.0 - right_btn_reserve).max(120.0);
+
+    // Selection highlight (`Ctrl+A`, `Shift+Left/Right/Home/End`) & vertical cursor caret.
+    if state.finder_open && !state.search_text.is_empty() {
+        if let Some((lo, hi)) = state.search_selection_range() {
+            let x0 = gfx.measure_text_width(&state.search_text[..lo], font_sz, line_h, false);
+            let x1 = gfx.measure_text_width(&state.search_text[..hi], font_sz, line_h, false);
+            let sel_x = text_x + x0.min(text_max_w);
+            let sel_w = (x1.min(text_max_w) - x0.min(text_max_w)).max(2.0);
+            frame.overlay_rects.push(RectInstance::new(
+                sel_x,
+                iy + 13.0,
+                sel_w,
+                30.0,
+                6.0,
+                [theme.accent[0], theme.accent[1], theme.accent[2], 0.36 * eased],
+            ));
+        }
+    }
+    if state.finder_open && state.search_focused {
+        let cur_w =
+            gfx.measure_text_width(&state.search_text[..state.search_cursor], font_sz, line_h, false);
+        let caret_x = text_x + cur_w.min(text_max_w - 2.0);
+        frame.overlay_rects.push(RectInstance::new(
+            caret_x,
+            iy + 14.0,
+            2.0,
+            28.0,
+            1.0,
+            [theme.accent[0], theme.accent[1], theme.accent[2], 0.95 * eased],
+        ));
+    }
+
+    let disp_query = if state.search_text.is_empty() {
+        "Search files & folders...".to_string()
+    } else {
+        state.search_text.clone()
+    };
+    let mut q_col = if state.search_text.is_empty() {
+        theme.text_muted
+    } else {
+        theme.text_primary
+    };
+    q_col[3] = ((q_col[3] as f32) * eased).round() as u8;
+    frame.overlay_texts.push(TextSpan {
+        text: disp_query,
+        x: text_x,
+        y: text_y,
+        max_w: text_max_w,
+        max_h: line_h + 2.0,
+        font_size: font_sz,
+        line_height: line_h,
+        color: q_col,
+        bold: false,
+    });
+
+    if !state.search_text.is_empty() {
+        let clr_x = ix + input_w - 76.0;
+        let clr_hb = HitBox {
+            x: clr_x,
+            y: iy + 16.0,
+            w: 24.0,
+            h: 24.0,
+            action: HitAction::ClearSearch,
+        };
+        let clr_hov = state.finder_open && clr_hb.contains(state.mouse_pos.0, state.mouse_pos.1);
+        frame.overlay_vector_icons.push(VectorIconInstance::new(
+            clr_x + 5.0,
+            iy + 21.0,
+            14.0,
+            VectorGlyph::Close,
+            if clr_hov {
+                if theme.is_dark { [1.0, 1.0, 1.0, 1.0] } else { [0.06, 0.06, 0.08, 1.0] }
+            } else {
+                theme.icon_muted
+            },
+        ));
+        if state.finder_open {
+            state.hit_boxes.push(clr_hb);
+        }
+    }
+
+    let esc_x = ix + input_w - 44.0;
+    draw_overlay_keycap(theme, frame, esc_x, iy + 17.0, "Esc");
+    if state.finder_open {
+        state.hit_boxes.push(HitBox {
+            x: esc_x,
+            y: iy + 16.0,
+            w: 36.0,
+            h: 24.0,
+            action: HitAction::CloseFinder,
+        });
+    }
+
+    if !has_query {
+        return;
+    }
+
+    let content_y = cy + header_h + 2.0;
+    if max_preview == 0 {
+        let mut msg_c = theme.text_muted;
+        msg_c[3] = ((msg_c[3] as f32) * eased).round() as u8;
+        let status_line = if state.search_loading {
+            format!("Searching for \"{}\"...", state.search_text.trim())
+        } else {
+            "No matches found".to_string()
+        };
+        frame.overlay_texts.push(TextSpan {
+            text: status_line,
+            x: ix + 8.0,
+            y: content_y + 10.0,
+            max_w: input_w - 16.0,
+            max_h: 22.0,
+            font_size: 14.0,
+            line_height: 18.0,
+            color: msg_c,
+            bold: false,
+        });
+        return;
+    }
+
+    let mut hdr_c = theme.text_muted;
+    hdr_c[3] = ((hdr_c[3] as f32) * eased).round() as u8;
+    let hdr_line = if state.search_loading {
+        format!("Searching for \"{}\"...", state.search_text.trim())
+    } else {
+        format!(
+            "{} matches ({:.2} ms) · Enter to keep in view, click to open",
+            state.entries.len(),
+            state.search_elapsed_ms
+        )
+    };
+    frame.overlay_texts.push(TextSpan {
+        text: hdr_line,
+        x: ix + 8.0,
+        y: content_y + 2.0,
+        max_w: input_w - 16.0,
+        max_h: 18.0,
+        font_size: 12.0,
+        line_height: 16.0,
+        color: hdr_c,
+        bold: false,
+    });
+
+    let mut ry = content_y + 24.0;
+    for idx in 0..max_preview {
+        let entry = &state.entries[idx];
+        let rhb = HitBox {
+            x: ix,
+            y: ry,
+            w: input_w,
+            h: 44.0,
+            action: HitAction::OpenPath(entry.full_path.clone()),
+        };
+        let hov = state.finder_open && rhb.contains(state.mouse_pos.0, state.mouse_pos.1);
+        if hov {
+            frame.overlay_rects.push(
+                RectInstance::new(
+                    rhb.x,
+                    rhb.y,
+                    rhb.w,
+                    rhb.h,
+                    11.0,
+                    [theme.accent[0], theme.accent[1], theme.accent[2], 0.22 * eased],
+                )
+                .with_border(theme.accent, 1.0 * eased),
+            );
+        }
+
+        let _ = fs.thumbnail_or_request(&entry.full_path, 48);
+        let _ = gfx.icon_atlas.get_uv(&entry.full_path);
+        frame.overlay_vector_icons.push(VectorIconInstance::new(
+            rhb.x + 14.0,
+            rhb.y + 13.0,
+            18.0,
+            if entry.flags.is_dir() {
+                VectorGlyph::Folder
+            } else {
+                VectorGlyph::File
+            },
+            if entry.flags.is_dir() {
+                [theme.accent[0], theme.accent[1], theme.accent[2], eased]
+            } else {
+                [theme.icon_secondary[0], theme.icon_secondary[1], theme.icon_secondary[2], eased]
+            },
+        ));
+
+        let mut nc = theme.text_primary;
+        nc[3] = ((nc[3] as f32) * eased).round() as u8;
+        frame.overlay_texts.push(TextSpan {
+            text: entry.name.clone(),
+            x: rhb.x + 42.0,
+            y: rhb.y + 5.0,
+            max_w: rhb.w - 56.0,
+            max_h: 19.0,
+            font_size: 13.5,
+            line_height: 18.0,
+            color: nc,
+            bold: entry.flags.is_dir(),
+        });
+
+        let mut pc = theme.text_muted;
+        pc[3] = ((pc[3] as f32) * eased).round() as u8;
+        frame.overlay_texts.push(TextSpan {
+            text: entry.full_path.display().to_string(),
+            x: rhb.x + 42.0,
+            y: rhb.y + 23.0,
+            max_w: rhb.w - 56.0,
+            max_h: 16.0,
+            font_size: 11.5,
+            line_height: 15.0,
+            color: pc,
+            bold: false,
+        });
+
+        if state.finder_open {
+            state.hit_boxes.push(rhb);
+        }
+        ry += 48.0;
     }
 }
 

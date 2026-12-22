@@ -3173,7 +3173,7 @@ dependencies = [
 
 [[package]]
 name = "wynx-app"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "parking_lot",
@@ -3192,7 +3192,7 @@ dependencies = [
 
 [[package]]
 name = "wynx-cli"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -3204,7 +3204,7 @@ dependencies = [
 
 [[package]]
 name = "wynx-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "bincode",
@@ -3215,7 +3215,7 @@ dependencies = [
 
 [[package]]
 name = "wynx-fs"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "flume",
@@ -3232,7 +3232,7 @@ dependencies = [
 
 [[package]]
 name = "wynx-gfx"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3248,7 +3248,7 @@ dependencies = [
 
 [[package]]
 name = "wynx-indexer"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "jwalk",
@@ -3266,7 +3266,7 @@ dependencies = [
 
 [[package]]
 name = "wynx-service"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -3281,7 +3281,7 @@ dependencies = [
 
 [[package]]
 name = "wynx-setup"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "windows",
@@ -3289,7 +3289,7 @@ dependencies = [
 
 [[package]]
 name = "wynx-ui"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "taffy",

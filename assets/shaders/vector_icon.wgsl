@@ -245,6 +245,60 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         if kind == 31 {
             d = min(d, sd_segment(p, vec2<f32>(-s * 0.44, s * 0.40), vec2<f32>(s * 0.44, -s * 0.40)));
         }
+    } else if kind == 32 {
+        // Refresh (open circular loop + clockwise arrowhead)
+        d = min(d, sd_ring(p, vec2<f32>(0.0, 0.0), s * 0.44));
+        let gap = sd_segment(p, vec2<f32>(s * 0.22, -s * 0.14), vec2<f32>(s * 0.62, s * 0.18));
+        if gap < s * 0.18 && p.x > 0.0 && p.y > -s * 0.10 {
+            d = 1e5;
+        }
+        d = min(d, sd_segment(p, vec2<f32>(s * 0.16, -s * 0.46), vec2<f32>(s * 0.46, -s * 0.22)));
+        d = min(d, sd_segment(p, vec2<f32>(s * 0.46, -s * 0.22), vec2<f32>(s * 0.20, -s * 0.10)));
+    } else if kind == 33 {
+        // Extra large icons (single large screen/card)
+        d = min(d, sd_box_outline(p - vec2<f32>(0.0, -s * 0.08), vec2<f32>(s * 0.56, s * 0.44), s * 0.10));
+        d = min(d, sd_segment(p, vec2<f32>(-s * 0.34, s * 0.52), vec2<f32>(s * 0.34, s * 0.52)));
+    } else if kind == 34 {
+        // Large icons (medium-large card with bottom stand)
+        d = min(d, sd_box_outline(p - vec2<f32>(0.0, -s * 0.10), vec2<f32>(s * 0.46, s * 0.38), s * 0.08));
+        d = min(d, sd_segment(p, vec2<f32>(-s * 0.28, s * 0.46), vec2<f32>(s * 0.28, s * 0.46)));
+    } else if kind == 35 {
+        // Medium icons (compact card with caption lines)
+        d = min(d, sd_box_outline(p - vec2<f32>(0.0, -s * 0.16), vec2<f32>(s * 0.38, s * 0.28), s * 0.07));
+        d = min(d, sd_segment(p, vec2<f32>(-s * 0.32, s * 0.30), vec2<f32>(s * 0.32, s * 0.30)));
+        d = min(d, sd_segment(p, vec2<f32>(-s * 0.24, s * 0.50), vec2<f32>(s * 0.24, s * 0.50)));
+    } else if kind == 36 {
+        // Small icons (2x2 grid)
+        d = min(d, sd_box_outline(p - vec2<f32>(-s * 0.28, -s * 0.28), vec2<f32>(s * 0.20, s * 0.20), s * 0.05));
+        d = min(d, sd_box_outline(p - vec2<f32>(s * 0.28, -s * 0.28), vec2<f32>(s * 0.20, s * 0.20), s * 0.05));
+        d = min(d, sd_box_outline(p - vec2<f32>(-s * 0.28, s * 0.28), vec2<f32>(s * 0.20, s * 0.20), s * 0.05));
+        d = min(d, sd_box_outline(p - vec2<f32>(s * 0.28, s * 0.28), vec2<f32>(s * 0.20, s * 0.20), s * 0.05));
+    } else if kind == 37 {
+        // List (2-column compact rows)
+        for (var i = 0; i < 3; i = i + 1) {
+            let yy = (-s * 0.34) + f32(i) * (s * 0.34);
+            d = min(d, sd_segment(p, vec2<f32>(-s * 0.52, yy), vec2<f32>(-s * 0.10, yy)));
+            d = min(d, sd_segment(p, vec2<f32>(s * 0.10, yy), vec2<f32>(s * 0.52, yy)));
+        }
+    } else if kind == 38 {
+        // Details (4 crisp horizontal bars)
+        for (var i = 0; i < 4; i = i + 1) {
+            let yy = (-s * 0.39) + f32(i) * (s * 0.26);
+            d = min(d, sd_segment(p, vec2<f32>(-s * 0.52, yy), vec2<f32>(s * 0.52, yy)));
+        }
+    } else if kind == 39 {
+        // Tiles (2 large circles + adjacent text bars)
+        d = min(d, sd_ring(p, vec2<f32>(-s * 0.32, -s * 0.26), s * 0.16));
+        d = min(d, sd_segment(p, vec2<f32>(0.0, -s * 0.26), vec2<f32>(s * 0.54, -s * 0.26)));
+        d = min(d, sd_ring(p, vec2<f32>(-s * 0.32, s * 0.26), s * 0.16));
+        d = min(d, sd_segment(p, vec2<f32>(0.0, s * 0.26), vec2<f32>(s * 0.54, s * 0.26)));
+    } else if kind == 40 {
+        // Content (3 small circles + detailed lines)
+        for (var i = 0; i < 3; i = i + 1) {
+            let yy = (-s * 0.36) + f32(i) * (s * 0.36);
+            d = min(d, sd_ring(p, vec2<f32>(-s * 0.36, yy), s * 0.10));
+            d = min(d, sd_segment(p, vec2<f32>(-s * 0.08, yy), vec2<f32>(s * 0.52, yy)));
+        }
     } else {
         // File document outline
         d = min(d, sd_box_outline(p, vec2<f32>(s * 0.42, s * 0.52), s * 0.10));

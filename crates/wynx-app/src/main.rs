@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::Result;
 use parking_lot::RwLock;
 use tracing::{error, info, warn};
-use windows::Win32::Foundation::{GlobalFree, HANDLE, HINSTANCE, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Storage::EnhancedStorage::{
     PKEY_AppUserModel_ID, PKEY_AppUserModel_RelaunchCommand,
     PKEY_AppUserModel_RelaunchDisplayNameResource, PKEY_AppUserModel_RelaunchIconResource,
@@ -22,7 +22,7 @@ use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize,
 };
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
@@ -33,9 +33,9 @@ use windows::Win32::UI::Shell::{
     SetCurrentProcessExplicitAppUserModelID, ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GCLP_HICON, GCLP_HICONSM, GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_SHARED,
-    LoadImageW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_SHOWNORMAL, SendMessageW,
-    SetClassLongPtrW, WM_SETICON,
+    GCLP_HICON, GCLP_HICONSM, GetCursorPos, GetSystemMetrics, GetWindowRect, ICON_BIG, ICON_SMALL,
+    IMAGE_ICON, LR_SHARED, LoadImageW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON,
+    SW_SHOWNORMAL, SendMessageW, SetClassLongPtrW, WM_SETICON,
 };
 use windows::core::{PCWSTR, PROPVARIANT, w};
 use winit::application::ApplicationHandler;
@@ -129,6 +129,7 @@ struct WynxApp {
     pending_drag: Option<PendingDrag>,
     external_hover_paths: Vec<PathBuf>,
     pending_external_drops: Vec<PathBuf>,
+    pending_external_drop_target: Option<DropAction>,
     known_drive_roots: HashSet<String>,
     volumes_initialized: bool,
     vol_watch_signal: Arc<(Mutex<u64>, Condvar)>,
@@ -197,6 +198,7 @@ impl WynxApp {
             pending_drag: None,
             external_hover_paths: Vec::new(),
             pending_external_drops: Vec::new(),
+            pending_external_drop_target: None,
             known_drive_roots: HashSet::new(),
             volumes_initialized: false,
             vol_watch_signal,
@@ -533,18 +535,37 @@ impl WynxApp {
         let q = self.state.search_text.trim().to_string();
         if q.is_empty() {
             self.state.search_active = false;
+            self.state.search_loading = false;
+            self.state.search_results_query.clear();
             self.refresh_current_dir();
             return;
         }
+        let was_searching = self.state.search_active;
         self.state.search_active = true;
+        self.state.search_loading = true;
+        self.state.search_results_query = q.clone();
+        self.state.search_elapsed_ms = 0.0;
+        if !was_searching {
+            self.state.entries.clear();
+        }
         self.state.scroll_y = 0.0;
         self.state.target_scroll_y = 0.0;
         self.state.selected.clear();
         self.state.selection_anchor = None;
         self.state.status_message = format!("Searching \"{q}\"...");
 
+        let scope_dir = if !self.state.is_home()
+            && !self.state.is_recycle_bin()
+            && !self.state.is_options()
+            && self.state.current_dir.exists()
+        {
+            Some(self.state.current_dir.clone())
+        } else {
+            None
+        };
+
         let proxy = self.proxy.clone();
-        self.search.query_async(q, 500, move |reply| {
+        self.search.query_async(q, scope_dir, 500, move |reply| {
             let _ = proxy.send_event(AppEvent::SearchCompleted(reply));
         });
     }
@@ -608,7 +629,17 @@ impl WynxApp {
                     }
                 }
             }
+            HitAction::RefreshDir => {
+                if self.state.search_active {
+                    self.trigger_search();
+                } else {
+                    self.refresh_current_dir();
+                    self.state.status_message = "Refreshed".to_string();
+                }
+            }
             HitAction::NavigatePath(path) => {
+                self.state.finder_open = false;
+                self.state.search_focused = false;
                 self.navigate_to(path, true);
             }
             HitAction::OpenPath(path) | HitAction::OpenRecentFile(path) => {
@@ -616,6 +647,8 @@ impl WynxApp {
                     self.state.status_message = format!("Missing item: {}", path.display());
                     return;
                 }
+                self.state.finder_open = false;
+                self.state.search_focused = false;
                 self.open_file_and_record(&path);
             }
             HitAction::UnpinPath(path) => {
@@ -657,14 +690,34 @@ impl WynxApp {
                 self.state.rename_active = None;
             }
             HitAction::FocusSearch => {
+                self.state.finder_open = true;
                 self.state.search_focused = true;
+                self.state.search_cursor = self.state.search_text.len();
+                self.state.search_sel_anchor = None;
+                self.state.view_menu_open = false;
+                self.state.palette_open = false;
+                self.state.context_menu = None;
                 self.state.path_edit = None;
                 self.state.rename_active = None;
             }
-            HitAction::ClearSearch => {
-                self.state.search_text.clear();
-                self.state.search_active = false;
+            HitAction::CloseFinder => {
+                self.state.finder_open = false;
                 self.state.search_focused = false;
+                self.state.search_sel_anchor = None;
+            }
+            HitAction::InsertSearchPrefix(prefix) => {
+                self.state.finder_open = true;
+                self.state.search_focused = true;
+                if !self.state.search_text.is_empty() && !self.state.search_text.ends_with(' ') {
+                    self.state.search_insert_str(" ");
+                }
+                self.state.search_insert_str(&prefix);
+                self.trigger_search();
+            }
+            HitAction::ClearSearch => {
+                self.state.clear_search_input();
+                self.state.search_active = false;
+                self.state.search_focused = self.state.finder_open;
                 self.refresh_current_dir();
             }
             HitAction::NewFolder => {
@@ -816,9 +869,21 @@ impl WynxApp {
             HitAction::TogglePauseOp(id) => self.fs.toggle_pause(id),
             HitAction::ToggleInspector => {
                 self.state.show_inspector = !self.state.show_inspector;
+                self.state.config.features.show_inspector = self.state.show_inspector;
+                self.state.config_dirty = true;
+                self.flush_dwm_and_config(true);
             }
             HitAction::ToggleSettings => {
                 self.open_options_tab();
+            }
+            HitAction::ToggleViewMenu => {
+                self.state.view_menu_open = !self.state.view_menu_open;
+                if self.state.view_menu_open {
+                    self.state.finder_open = false;
+                    self.state.search_focused = false;
+                    self.state.palette_open = false;
+                    self.state.context_menu = None;
+                }
             }
             HitAction::TogglePalette => {
                 self.state.palette_open = !self.state.palette_open;
@@ -904,6 +969,8 @@ impl WynxApp {
                 }
             }
             HitAction::WinClose => {
+                self.state.active_slider = None;
+                self.state.active_resize = None;
                 self.flush_dwm_and_config(true);
                 self.should_exit = true;
             }
@@ -1232,10 +1299,15 @@ impl WynxApp {
             && self.state.active_slider.is_none()
             && self.state.active_resize.is_none()
         {
-            if let Err(err) = self.state.config.save_default() {
-                warn!(error = %err, "Failed to persist config.toml");
+            match self.state.config.save_default() {
+                Ok(()) => {
+                    self.state.config_dirty = false;
+                }
+                Err(err) => {
+                    warn!(error = %err, "Failed to persist config.toml");
+                    self.state.status_message = format!("Settings save error: {err}");
+                }
             }
-            self.state.config_dirty = false;
         }
     }
 
@@ -1262,6 +1334,8 @@ impl WynxApp {
                 cvar.notify_all();
             }
         }
+        self.state.active_slider = None;
+        self.state.active_resize = None;
         self.flush_dwm_and_config(true);
         if let Some(w) = &self.window {
             w.set_visible(false);
@@ -1383,9 +1457,13 @@ impl ApplicationHandler<AppEvent> for WynxApp {
         if !self.pending_external_drops.is_empty() {
             let paths = std::mem::take(&mut self.pending_external_drops);
             let target_action = self
-                .state
-                .active_drop_target()
-                .map(|d| d.action.clone())
+                .pending_external_drop_target
+                .take()
+                .or_else(|| {
+                    self.state
+                        .drop_target_at(self.state.mouse_pos.0, self.state.mouse_pos.1)
+                        .map(|d| d.action.clone())
+                })
                 .unwrap_or_else(|| {
                     if self.state.is_home() {
                         DropAction::PinToQuickAccess
@@ -1485,7 +1563,10 @@ impl ApplicationHandler<AppEvent> for WynxApp {
             }
             AppEvent::SearchCompleted(reply) => {
                 let show_hidden = self.state.config.features.show_hidden;
-                if self.state.search_active && reply.query_text == self.state.search_text.trim() {
+                if self.state.search_active && reply.query_text.trim() == self.state.search_text.trim()
+                {
+                    self.state.search_loading = false;
+                    self.state.search_results_query = reply.query_text.clone();
                     self.state.search_elapsed_ms = reply.elapsed_ms;
                     self.state.service_connected = reply.from_service;
                     let filter = self.state.filter;
@@ -1508,8 +1589,10 @@ impl ApplicationHandler<AppEvent> for WynxApp {
                 for (tab_idx, tab) in self.state.tabs.iter_mut().enumerate() {
                     if tab_idx != active_tab
                         && tab.search_active
-                        && reply.query_text == tab.search_text.trim()
+                        && reply.query_text.trim() == tab.search_text.trim()
                     {
+                        tab.search_loading = false;
+                        tab.search_results_query = reply.query_text.clone();
                         tab.search_elapsed_ms = reply.elapsed_ms;
                         let filter = tab.filter;
                         tab.entries = reply
@@ -1600,34 +1683,36 @@ impl ApplicationHandler<AppEvent> for WynxApp {
                 self.state.sidebar.extend(drives.clone());
                 self.known_drive_roots = next_roots;
 
-                if self.volumes_initialized && (!added.is_empty() || !removed.is_empty()) {
-                    if !self.state.is_home()
-                        && !self.state.is_recycle_bin()
-                        && !self.state.is_options()
-                        && !self.state.current_dir.exists()
-                    {
-                        self.navigate_to(PathBuf::from(HOME_SENTINEL), true);
-                    }
-                    if !removed.is_empty() {
-                        self.state.status_message =
-                            format!("Disconnected {}", removed.join(", "));
-                    }
-                    if !added.is_empty() {
-                        let labels: Vec<String> = drives
-                            .iter()
-                            .filter(|d| {
-                                added.contains(&wynx_indexer::arena::normalize_volume_root(
-                                    &d.path.to_string_lossy(),
-                                ))
-                            })
-                            .map(|d| d.label.clone())
-                            .collect();
-                        let shown = if labels.is_empty() {
-                            added.join(", ")
-                        } else {
-                            labels.join(", ")
-                        };
-                        self.state.status_message = format!("Connected {shown} — scanning...");
+                if !added.is_empty() || !removed.is_empty() {
+                    if self.volumes_initialized {
+                        if !self.state.is_home()
+                            && !self.state.is_recycle_bin()
+                            && !self.state.is_options()
+                            && !self.state.current_dir.exists()
+                        {
+                            self.navigate_to(PathBuf::from(HOME_SENTINEL), true);
+                        }
+                        if !removed.is_empty() {
+                            self.state.status_message =
+                                format!("Disconnected {}", removed.join(", "));
+                        }
+                        if !added.is_empty() {
+                            let labels: Vec<String> = drives
+                                .iter()
+                                .filter(|d| {
+                                    added.contains(&wynx_indexer::arena::normalize_volume_root(
+                                        &d.path.to_string_lossy(),
+                                    ))
+                                })
+                                .map(|d| d.label.clone())
+                                .collect();
+                            let shown = if labels.is_empty() {
+                                added.join(", ")
+                            } else {
+                                labels.join(", ")
+                            };
+                            self.state.status_message = format!("Connected {shown} — scanning...");
+                        }
                     }
                     let proxy_idx = self.proxy.clone();
                     self.search.sync_volumes(added, removed, move |root, entries| {
@@ -1665,6 +1750,10 @@ impl ApplicationHandler<AppEvent> for WynxApp {
                 if focused {
                     self.last_anim_step = Instant::now();
                     self.request_redraw();
+                } else {
+                    self.state.active_slider = None;
+                    self.state.active_resize = None;
+                    self.flush_dwm_and_config(true);
                 }
             }
             WindowEvent::Resized(new_size) => {
@@ -1692,6 +1781,7 @@ impl ApplicationHandler<AppEvent> for WynxApp {
             }
             WindowEvent::HoveredFileCancelled => {
                 self.external_hover_paths.clear();
+                self.pending_external_drop_target = None;
                 if self
                     .state
                     .drag_state
@@ -1703,6 +1793,12 @@ impl ApplicationHandler<AppEvent> for WynxApp {
                 self.request_redraw();
             }
             WindowEvent::DroppedFile(path) => {
+                if self.pending_external_drop_target.is_none() {
+                    self.pending_external_drop_target = self
+                        .state
+                        .drop_target_at(self.state.mouse_pos.0, self.state.mouse_pos.1)
+                        .map(|d| d.action.clone());
+                }
                 self.external_hover_paths.clear();
                 if self
                     .state
@@ -1815,7 +1911,22 @@ impl ApplicationHandler<AppEvent> for WynxApp {
                 self.request_redraw();
             }
             WindowEvent::CursorLeft { .. } => {
-                if self.maybe_start_external_drag() {
+                let truly_outside = self.window.as_ref().and_then(|w| extract_hwnd(w)).is_none_or(
+                    |hwnd| unsafe {
+                        let mut pt = POINT::default();
+                        let mut rc = RECT::default();
+                        if GetCursorPos(&mut pt).is_ok() && GetWindowRect(hwnd, &mut rc).is_ok() {
+                            const MARGIN: i32 = 4;
+                            pt.x <= rc.left + MARGIN
+                                || pt.x >= rc.right - MARGIN
+                                || pt.y <= rc.top + MARGIN
+                                || pt.y >= rc.bottom - MARGIN
+                        } else {
+                            true
+                        }
+                    },
+                );
+                if truly_outside && self.maybe_start_external_drag() {
                     self.request_redraw();
                 }
             }
@@ -1842,9 +1953,10 @@ impl ApplicationHandler<AppEvent> for WynxApp {
                 ..
             } => {
                 let mut need_redraw = false;
+                let resolved_drop = self.state.active_drop_target().cloned();
                 if let Some(drag) = self.state.drag_state.take() {
                     if !drag.is_external {
-                        if let Some(target) = self.state.active_drop_target().cloned() {
+                        if let Some(target) = resolved_drop {
                             self.execute_drop(drag.sources, false, target.action);
                         }
                     }
@@ -1948,9 +2060,11 @@ impl ApplicationHandler<AppEvent> for WynxApp {
             } => {
                 if self.state.confirm_delete_paths.is_some()
                     || self.state.compress_modal.is_some()
+                    || self.state.finder_open
                 {
                     return;
                 }
+                self.state.view_menu_open = false;
                 let (mx, my) = self.state.mouse_pos;
                 self.state.search_focused = false;
                 self.state.rename_active = None;
@@ -2084,6 +2198,14 @@ impl ApplicationHandler<AppEvent> for WynxApp {
                     if !matches!(action, HitAction::ContextAction(_)) {
                         self.state.context_menu = None;
                     }
+                    if !matches!(
+                        action,
+                        HitAction::ToggleViewMenu
+                            | HitAction::Setting(SettingAction::SetViewMode(_))
+                            | HitAction::Noop
+                    ) {
+                        self.state.view_menu_open = false;
+                    }
                     if !matches!(action, HitAction::FocusPathEdit) {
                         self.state.path_edit = None;
                     }
@@ -2136,6 +2258,8 @@ impl ApplicationHandler<AppEvent> for WynxApp {
                         return;
                     }
                     self.state.context_menu = None;
+                    self.state.view_menu_open = false;
+                    self.state.finder_open = false;
                     self.state.path_edit = None;
                     self.state.search_focused = false;
                 }
@@ -2211,6 +2335,10 @@ impl ApplicationHandler<AppEvent> for WynxApp {
                         || self.state.tabs.iter().any(|t| (1.0 - t.open_anim).abs() >= 0.008)
                         || (1.0 - self.state.tab_content_anim).abs() >= 0.01
                         || (1.0 - self.state.options_subtab_anim).abs() >= 0.008
+                        || (self.state.finder_open && self.state.finder_anim < 0.995)
+                        || (!self.state.finder_open && self.state.finder_anim > 0.005)
+                        || (self.state.view_menu_open && self.state.view_menu_anim < 0.995)
+                        || (!self.state.view_menu_open && self.state.view_menu_anim > 0.005)
                         || self.state.options_pill_target.is_some_and(|(ox, ow)| {
                             (ox - self.state.options_pill_anim_x).abs() > 0.4
                                 || (ow - self.state.options_pill_anim_w).abs() > 0.4
@@ -2399,11 +2527,15 @@ impl WynxApp {
                         return;
                     }
                     "f" => {
-                        self.state.search_focused = true;
+                        self.handle_hit_action(HitAction::FocusSearch);
                         return;
                     }
                     "h" => {
                         self.handle_hit_action(HitAction::Setting(SettingAction::ToggleShowHidden));
+                        return;
+                    }
+                    "a" if self.state.search_focused => {
+                        self.state.search_select_all();
                         return;
                     }
                     "a" if self.state.path_edit.is_none()
@@ -2423,12 +2555,52 @@ impl WynxApp {
                         }
                         return;
                     }
+                    "c" if self.state.search_focused => {
+                        let txt = self
+                            .state
+                            .search_selected_text()
+                            .unwrap_or(&self.state.search_text);
+                        if !txt.is_empty() {
+                            let _ = copy_text_to_clipboard(txt);
+                        }
+                        return;
+                    }
                     "c" => {
                         self.copy_selected_to_clipboard(false);
                         return;
                     }
+                    "x" if self.state.search_focused => {
+                        let txt = self
+                            .state
+                            .search_selected_text()
+                            .unwrap_or(&self.state.search_text)
+                            .to_string();
+                        if !txt.is_empty() {
+                            let _ = copy_text_to_clipboard(&txt);
+                            if self.state.search_selection_range().is_some() {
+                                self.state.search_backspace(false);
+                            } else {
+                                self.state.clear_search_input();
+                            }
+                            self.trigger_search();
+                        }
+                        return;
+                    }
                     "x" => {
                         self.copy_selected_to_clipboard(true);
+                        return;
+                    }
+                    "v" if self.state.search_focused => {
+                        if let Some(pasted) = read_text_from_clipboard() {
+                            let clean: String = pasted
+                                .chars()
+                                .filter(|c| !c.is_control() || *c == ' ')
+                                .collect();
+                            if !clean.is_empty() {
+                                self.state.search_insert_str(&clean);
+                                self.trigger_search();
+                            }
+                        }
                         return;
                     }
                     "v" => {
@@ -2531,6 +2703,15 @@ impl WynxApp {
             if self.state.context_menu.take().is_some() {
                 return;
             }
+            if self.state.finder_open {
+                self.state.finder_open = false;
+                self.state.search_focused = false;
+                return;
+            }
+            if self.state.view_menu_open {
+                self.state.view_menu_open = false;
+                return;
+            }
             if self.state.palette_open {
                 self.state.palette_open = false;
                 return;
@@ -2540,31 +2721,64 @@ impl WynxApp {
         if self.state.search_focused {
             match &event.logical_key {
                 Key::Named(NamedKey::Escape) => {
-                    self.handle_hit_action(HitAction::ClearSearch);
+                    self.state.finder_open = false;
+                    self.state.search_focused = false;
+                    self.state.search_sel_anchor = None;
+                }
+                Key::Named(NamedKey::ArrowLeft) => {
+                    if ctrl {
+                        self.state.search_step_word(false, shift);
+                    } else {
+                        self.state.search_step_char(-1, shift);
+                    }
+                }
+                Key::Named(NamedKey::ArrowRight) => {
+                    if ctrl {
+                        self.state.search_step_word(true, shift);
+                    } else {
+                        self.state.search_step_char(1, shift);
+                    }
+                }
+                Key::Named(NamedKey::Home) => {
+                    self.state.search_move_cursor(0, shift);
+                }
+                Key::Named(NamedKey::End) => {
+                    let end = self.state.search_text.len();
+                    self.state.search_move_cursor(end, shift);
                 }
                 Key::Named(NamedKey::Backspace) => {
-                    self.state.search_text.pop();
+                    self.state.search_backspace(ctrl);
+                    self.trigger_search();
+                }
+                Key::Named(NamedKey::Delete) => {
+                    self.state.search_delete_forward(ctrl);
                     self.trigger_search();
                 }
                 Key::Named(NamedKey::Enter) => {
-                    self.trigger_search();
+                    let trimmed = self.state.search_text.trim().to_string();
+                    if !trimmed.is_empty()
+                        && (!self.state.search_active || self.state.search_results_query != trimmed)
+                    {
+                        self.trigger_search();
+                    }
+                    self.state.finder_open = false;
+                    self.state.search_focused = false;
+                    self.state.search_sel_anchor = None;
                 }
                 Key::Named(NamedKey::Space) => {
-                    self.state.search_text.push(' ');
+                    self.state.search_insert_str(" ");
                     self.trigger_search();
                 }
-                _ => {
+                _ if !ctrl && !alt => {
                     if let Some(txt) = &event.text {
-                        let mut changed = false;
-                        for ch in txt.chars().filter(|c| !c.is_control()) {
-                            self.state.search_text.push(ch);
-                            changed = true;
-                        }
-                        if changed {
+                        let clean: String = txt.chars().filter(|c| !c.is_control()).collect();
+                        if !clean.is_empty() {
+                            self.state.search_insert_str(&clean);
                             self.trigger_search();
                         }
                     }
                 }
+                _ => {}
             }
             return;
         }
@@ -2635,7 +2849,7 @@ impl WynxApp {
                 }
             }
             Key::Named(NamedKey::F5) => {
-                self.refresh_current_dir();
+                self.handle_hit_action(HitAction::RefreshDir);
             }
             Key::Named(NamedKey::Delete) => {
                 let paths = self.state.selected_paths();
@@ -2894,6 +3108,32 @@ fn matches_view_filter(row: &ExplorerRow, filter: ViewFilter) -> bool {
         ViewFilter::All => true,
         ViewFilter::DirsOnly => row.flags.is_dir(),
         ViewFilter::FilesOnly => !row.flags.is_dir(),
+    }
+}
+
+fn read_text_from_clipboard() -> Option<String> {
+    const CF_UNICODETEXT: u32 = 13;
+    unsafe {
+        if OpenClipboard(HWND::default()).is_err() {
+            return None;
+        }
+        let result = (|| -> Option<String> {
+            let handle = GetClipboardData(CF_UNICODETEXT).ok()?;
+            let ptr = GlobalLock(windows::Win32::Foundation::HGLOBAL(handle.0)) as *const u16;
+            if ptr.is_null() {
+                return None;
+            }
+            let mut len = 0usize;
+            while *ptr.add(len) != 0 {
+                len += 1;
+            }
+            let slice = std::slice::from_raw_parts(ptr, len);
+            let s = String::from_utf16_lossy(slice);
+            let _ = GlobalUnlock(windows::Win32::Foundation::HGLOBAL(handle.0));
+            Some(s)
+        })();
+        let _ = CloseClipboard();
+        result
     }
 }
 

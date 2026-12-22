@@ -1,4 +1,4 @@
-[workspace]
+﻿[workspace]
 resolver = "2"
 members = [
     "crates/wynx-core",
@@ -13,7 +13,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 authors = ["Aaryan Maurya (@aaryanmaurya10)"]
 license = "MIT OR Apache-2.0"

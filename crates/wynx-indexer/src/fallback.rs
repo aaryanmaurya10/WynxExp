@@ -29,7 +29,29 @@ pub fn scan_fallback_volume(
     let mut count = 0usize;
 
     // `sort(false)` + parallel directory reading maximizes throughput on large trees.
-    for entry_res in WalkDir::new(root).skip_hidden(false).sort(false) {
+    // Prune massive OS servicing/recycle traps when doing unprivileged drive-root fallback scans.
+    let walker = WalkDir::new(root)
+        .skip_hidden(false)
+        .sort(false)
+        .process_read_dir(|_depth, _path, _read_dir_state, children| {
+            children.retain(|res| {
+                let Ok(child) = res else { return false };
+                if child.file_type.is_dir() {
+                    let name = child.file_name.to_string_lossy();
+                    if name.eq_ignore_ascii_case("WinSxS")
+                        || name.eq_ignore_ascii_case("System Volume Information")
+                        || name.eq_ignore_ascii_case("$Recycle.Bin")
+                        || name.eq_ignore_ascii_case("$WINDOWS.~BT")
+                        || name.eq_ignore_ascii_case("SoftwareDistribution")
+                    {
+                        return false;
+                    }
+                }
+                true
+            });
+        });
+
+    for entry_res in walker {
         let Ok(entry) = entry_res else {
             continue;
         };

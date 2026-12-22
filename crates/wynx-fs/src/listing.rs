@@ -121,13 +121,14 @@ pub fn list_directory_fast(dir: &Path, sort: ListSort) -> Result<Vec<DirEntryIte
     Ok(entries)
 }
 
-/// Parallel folders-first sorting for large directories.
+/// Parallel directory entry sorting (folders-first for name/size/type; unified timeline for date).
 pub fn sort_entries(entries: &mut [DirEntryItem], sort: ListSort) {
     entries.par_sort_unstable_by(|a, b| {
-        // Keep folders grouped before files across all sort modes.
-        let dir_ord = b.flags.is_dir().cmp(&a.flags.is_dir());
-        if dir_ord != std::cmp::Ordering::Equal {
-            return dir_ord;
+        if sort != ListSort::ModifiedDesc {
+            let dir_ord = b.flags.is_dir().cmp(&a.flags.is_dir());
+            if dir_ord != std::cmp::Ordering::Equal {
+                return dir_ord;
+            }
         }
         match sort {
             ListSort::NameAsc => cmp_ascii_ci(&a.name, &b.name),
@@ -309,4 +310,54 @@ pub fn restore_recycled_item(r_path: &Path) -> Result<PathBuf> {
         .with_context(|| format!("failed to restore to {}", dest.display()))?;
     let _ = std::fs::remove_file(&info_path);
     Ok(dest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sort_by_date_interleaves_files_and_folders_by_mtime() {
+        let mut items = vec![
+            DirEntryItem {
+                name: "old_folder".into(),
+                full_path: PathBuf::from("C:\\old_folder"),
+                ext: String::new(),
+                flags: FileFlags(FileFlags::DIRECTORY),
+                size: 0,
+                modified_unix_ms: 1000,
+            },
+            DirEntryItem {
+                name: "mid_file.txt".into(),
+                full_path: PathBuf::from("C:\\mid_file.txt"),
+                ext: "txt".into(),
+                flags: FileFlags(0),
+                size: 42,
+                modified_unix_ms: 2000,
+            },
+            DirEntryItem {
+                name: "newest_folder".into(),
+                full_path: PathBuf::from("C:\\newest_folder"),
+                ext: String::new(),
+                flags: FileFlags(FileFlags::DIRECTORY),
+                size: 0,
+                modified_unix_ms: 3000,
+            },
+            DirEntryItem {
+                name: "newer_file.rs".into(),
+                full_path: PathBuf::from("C:\\newer_file.rs"),
+                ext: "rs".into(),
+                flags: FileFlags(0),
+                size: 10,
+                modified_unix_ms: 2500,
+            },
+        ];
+
+        sort_entries(&mut items, ListSort::ModifiedDesc);
+        let ordered: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(
+            ordered,
+            vec!["newest_folder", "newer_file.rs", "mid_file.txt", "old_folder"]
+        );
+    }
 }

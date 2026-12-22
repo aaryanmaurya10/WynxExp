@@ -1,6 +1,6 @@
 WYNXEXP PRIVACY POLICY
 Effective Date: December 19, 2026
-Version: 1.0.0
+Version: 1.0.1
 
 1. OVERVIEW
 WynxExp is a 100% local, offline desktop file explorer for Microsoft Windows. Your privacy is fundamental to the design of WynxExp: the application does not collect, transmit, sell, or share any personal data, telemetry, analytics, crash dumps, or file metadata with any developer, third party, or cloud service.

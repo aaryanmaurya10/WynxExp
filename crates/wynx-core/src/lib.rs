@@ -9,7 +9,7 @@ pub mod types;
 pub use config::{
     AppConfig, AppearanceConfig, BackdropMode, BackgroundStyle, BorderGlowStyle,
     ColorPalettePreset, HOME_SENTINEL, HomeConfig, OPTIONS_SENTINEL, RECYCLE_BIN_SENTINEL,
-    RecentFileEntry, ThemeMode, is_home_path, is_options_path, is_recycle_bin_path,
+    RecentFileEntry, ThemeMode, ViewMode, is_home_path, is_options_path, is_recycle_bin_path,
 };
 pub use ipc::{IpcRequest, IpcResponse, PIPE_NAME, read_frame, write_frame};
 pub use palette_extract::{ExtractedWallpaperPalette, extract_best_accents_from_rgba};

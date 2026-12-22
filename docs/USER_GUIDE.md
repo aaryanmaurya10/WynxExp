@@ -1,7 +1,7 @@
 # WynxExp User & Operations Manual
 
 **Product:** WynxExp  
-**Version:** 1.0.0  
+**Version:** 1.0.1  
 **Author:** Aaryan Maurya ([@aaryanmaurya10](https://github.com/aaryanmaurya10))  
 **Repository:** https://github.com/aaryanmaurya10/WynxExp  
 **Platform:** Microsoft Windows 10 / Windows 11 (x64)
@@ -34,10 +34,10 @@ The versioned setup executable supports scripted deployment and cleanup:
 
 ```powershell
 # Silent install to default directory (%LOCALAPPDATA%\Programs\WynxExp)
-.\WynxExpSetup-v1.0.0-win64.exe --silent
+.\WynxExpSetup-v1.0.1-win64.exe --silent
 
 # Silent install to a custom folder
-.\WynxExpSetup-v1.0.0-win64.exe --silent --dir "D:\Apps\WynxExp"
+.\WynxExpSetup-v1.0.1-win64.exe --silent --dir "D:\Apps\WynxExp"
 
 # Interactive uninstall (also registered in Windows Settings -> Apps)
 "$env:LOCALAPPDATA\Programs\WynxExp\WynxExpSetup.exe" --uninstall
@@ -61,9 +61,17 @@ Extract **`WynxExp-<version>-win64-Portable.zip`** into any folder and run `Wynx
 ### 3.2 Address Bar & History Navigation
 - **Breadcrumb Bar:** Click any path segment to jump straight to that ancestor directory.
 - **Direct Path Editing (`Ctrl+L` or `Alt+D`):** Opens the inline path editor. Supports drive roots (`C:`), environment home shorthands (`~`, `~\Downloads`), and built-in virtual views (`home`, `recycle bin`, `options`).
-- **Back / Forward Navigation:** Use the toolbar `<` / `>` buttons or press mouse side buttons **`MB4` (Previous)** and **`MB5` (Next)**.
+- **Back / Forward / Up / Refresh Navigation:** Use the toolbar `<`, `>`, `^`, and circular `⟳` Refresh buttons inside the top-left Navigation capsule, press **`F5` / `Ctrl+R`** to reload directories if external changes occur, or use mouse side buttons **`MB4` (Previous)** and **`MB5` (Next)**.
 
-### 3.3 Resizable Sidebar & Inspector
+### 3.3 View Styles (`Extra large icons` to `Tiles` & `Content`)
+Click the **VIEW** button in the top Action Dock to choose from 8 Windows-style layouts:
+- **Extra large icons**, **Large icons**, **Medium icons**, **Small icons** — Scalable responsive grids driven by your **Icon Zoom** (`Ctrl++`/`-`/`0`).
+- **List** — Compact multi-column vertical/horizontal flow.
+- **Details** — Virtualized full-width columns (*Name*, *Kind*, *Size*, *Modified*) with unified **Sort by Date** (interleaves files and folders chronologically) and `Ctrl+H` hidden toggle.
+- **Tiles** — Two-line horizontal cards showing large icons, filename, type, and size.
+- **Content** — Rich single-column content rows showing preview icon, name, path/type, size, and timestamp.
+
+### 3.4 Resizable Sidebar & Inspector
 Drag the vertical dividers on either edge of the window to resize the left **Sidebar** and right **Inspector** pane. Widths are persisted automatically in `config.toml`.
 
 - **Locations:** Quick links to **Home**, **Desktop**, **Downloads** (down-arrow tray glyph), **Documents** (folded document glyph), **Pictures**, and **Recycle Bin**.
@@ -73,9 +81,12 @@ Drag the vertical dividers on either edge of the window to resize the left **Sid
 
 ---
 
-## 4. Searching Files
+## 4. Searching Files (Spotlight Finder Overlay)
 
-Press `Ctrl+F` or click the **Search** pill in the top toolbar to query across indexed files in real time.
+Click the **Search** magnifying-glass icon in the top-right toolbar or press **`Ctrl+F`** to open the centered frosted-glass **Spotlight Finder** overlay with a light background defocus:
+- Type to search millions of indexed files in real time across mounted volumes.
+- Edit smoothly with **`Ctrl+A`** (select all text), **`Shift+Arrows` / `Shift+Home` / `Shift+End`** (range selection), **`Ctrl+Arrows`** (word navigation), and **`Ctrl+C` / `Ctrl+X` / `Ctrl+V`**.
+- Click any live result to open it directly, press **`Enter`** to apply results into the main explorer view, or click **anywhere outside** the Finder card (or press **`Esc`**) to dismiss smoothly.
 
 ### Supported Query Operators
 | Operator | Meaning | Example |
@@ -87,7 +98,7 @@ Press `Ctrl+F` or click the **Search** pill in the top toolbar to query across i
 | `fuzzy:` | Nucleo fuzzy subsequence matching | `fuzzy:wynxcfg` |
 | `regex:` | Full regular-expression matching | `regex:^main_.*\.(rs\|wgsl)$` |
 
-Press **`Esc`** inside the search box to clear the search filter and return to normal directory browsing.
+Press **`Esc`** or click outside the Finder overlay to close it without losing your current directory, or click the **`X`** clear button inside the input bar to reset the search filter.
 
 ---
 
@@ -146,7 +157,7 @@ Click **Options** in the toolbar or press `Ctrl+,` to open the dedicated **Optio
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Switch to next / previous open tab |
 | `Middle-Click` (tab / folder / drive) | Close tab / Open target in new tab |
 | `MB4` / `MB5` (mouse side buttons) | Navigate previous / next folder in history |
-| `Ctrl+F` | Focus global instant search |
+| `Ctrl+F` | Open centered Liquid Glass Spotlight Finder |
 | `Ctrl+L` or `Alt+D` | Edit address bar path directly |
 | `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom icons & cards in / out / reset (`100%`) |
 | `Ctrl+MouseWheel` | Smoothly zoom icons & Home cards |

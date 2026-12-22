@@ -1,5 +1,8 @@
 # WynxExp
 
+> **GitHub Repository Description (copy into your repository's "About" field):**
+> High-performance Windows File Explorer in Rust with NTFS MFT/USN instant search, non-blocking Tokio/Win32 CRUD, cross-app OLE drag-and-drop, and a GPU-accelerated `wgpu` Liquid Glass UI.
+
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20(x64)-0078D4?logo=windows)](https://www.microsoft.com/windows)
 [![Language](https://img.shields.io/badge/rust-2024%20edition-orange?logo=rust)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
@@ -22,7 +25,7 @@
   - Built-in archive compression and extraction (`.zip`, `.7z`, `.tar`, `.tar.gz`, `.tar.zst`, `.tar.xz`, `.tar.bz2`).
 - **GPU-Accelerated Liquid Glass UI (`wgpu` + WGSL):**
   - Multi-layer Kawase downsampled backdrop blur pyramid, SDF rounded-bevel edge refraction, subtle chromatic edge dispersion, DWM Acrylic/Mica/MicaAlt integration, and animated dual-shade **Glowing Gradient Borders**.
-  - Browser-style multi-tab workspace, resizable Locations/Quick Access/Drives sidebar and Inspector pane, Home Quick Access pins & Recent Files, `MB4`/`MB5` history navigation, hidden-files quick toggle (`Ctrl+H`), zoom scaling (`Ctrl++`/`-`/`0` & `Ctrl+Wheel`), and a dedicated `wynx://options` settings tab persisted to `%APPDATA%\WynxExp\config.toml`.
+  - Browser-style multi-tab workspace, 8 explorer view styles (**Extra large / Large / Medium / Small icons**, **List**, **Details**, **Tiles**, **Content**), centered blurred **Spotlight Finder** (`Ctrl+F`), toolbar **Refresh** control, resizable Locations/Quick Access/Drives sidebar and Inspector pane, Home Quick Access drag-to-pin & Recent Files, `MB4`/`MB5` history navigation, hidden-files quick toggle (`Ctrl+H`), zoom scaling (`Ctrl++`/`-`/`0` & `Ctrl+Wheel`), and a dedicated `wynx://options` settings tab persisted to `%APPDATA%\WynxExp\config.toml`.
 - **100% Local & Privacy-First:**
   - Zero telemetry, zero analytics, and zero background network communication. See [PRIVACY_POLICY.txt](docs/PRIVACY_POLICY.txt).
 

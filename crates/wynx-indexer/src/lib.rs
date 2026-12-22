@@ -194,26 +194,40 @@ impl IndexerEngine {
             .into_iter()
             .find(|v| normalize_volume_root(&v.root) == norm);
 
+        // Build the scanned volume in an isolated staging store so active searches (`store.read()`)
+        // never block waiting for filesystem/MFT enumeration.
+        let mut staging = IndexStore::with_arena_capacity(256 * 1024);
         let mut ntfs_metas = Vec::new();
         let mut fallback_roots = Vec::new();
+
+        if let Some(vol) = matched {
+            Self::scan_single_volume(
+                &vol,
+                true,
+                &mut staging,
+                &mut ntfs_metas,
+                &mut fallback_roots,
+            );
+        } else {
+            let vol_id =
+                staging.register_volume(norm.clone(), "External".into(), VolumeKind::Other);
+            let _ = scan_fallback_volume(root, vol_id, &mut staging);
+            fallback_roots.push((root.to_string(), vol_id));
+        }
 
         {
             let mut store = self.store.write();
             store.remove_volume_by_root(&norm);
-
-            if let Some(vol) = matched {
-                Self::scan_single_volume(
-                    &vol,
-                    true,
-                    &mut store,
-                    &mut ntfs_metas,
-                    &mut fallback_roots,
-                );
-            } else {
-                let vol_id =
-                    store.register_volume(norm.clone(), "External".into(), VolumeKind::Other);
-                let _ = scan_fallback_volume(root, vol_id, &mut store);
-                fallback_roots.push((root.to_string(), vol_id));
+            let vol_remap = store.merge_from(staging);
+            for (_, meta) in &mut ntfs_metas {
+                if let Some(&mapped) = vol_remap.get(meta.volume_id as usize) {
+                    meta.volume_id = mapped;
+                }
+            }
+            for (_, vid) in &mut fallback_roots {
+                if let Some(&mapped) = vol_remap.get(*vid as usize) {
+                    *vid = mapped;
+                }
             }
             store.rebuild_trigrams();
         }
